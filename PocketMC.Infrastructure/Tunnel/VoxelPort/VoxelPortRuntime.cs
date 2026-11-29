@@ -268,7 +268,7 @@ public enum VoxelPortAccountCommand
     SignOut,
 }
 
-public sealed record VoxelPortAccountStatus(bool SignedIn, bool Allowed, string? Name, string? Id = null);
+public sealed record VoxelPortAccountStatus(bool SignedIn, bool Allowed, string? Name, string? Id = null, string? Rank = null);
 
 /// <summary>Asks the VoxelPort program about its account, and signs in or out with it.</summary>
 public sealed class VoxelPortAccount
@@ -314,7 +314,7 @@ public sealed class VoxelPortAccount
                 }
                 else if (e.Event == "account")
                 {
-                    status = new VoxelPortAccountStatus(e.SignedIn, e.Allowed, e.Name, e.Id);
+                    status = new VoxelPortAccountStatus(e.SignedIn, e.Allowed, e.Name, e.Id, e.Rank);
                 }
                 else if (e.Event == "error")
                 {

@@ -11,9 +11,10 @@ public partial class VoxelPortCard : UserControl
 
     private readonly VoxelPortCardViewModel _viewModel;
 
-    public VoxelPortCard(VoxelPortCardViewModel viewModel)
+    public VoxelPortCard(VoxelPortCardViewModel viewModel, CustomTunnelsPanel? customTunnels = null)
     {
         InitializeComponent();
+        CustomTunnelsHost.Content = customTunnels;
         _viewModel = viewModel;
         DataContext = viewModel;
         Loaded += async (_, _) =>

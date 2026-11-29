@@ -17,6 +17,13 @@ Playit.gg remains the default; nothing changes for servers that do not choose Vo
 Custom addresses and voice chat are VoxelPort supporter perks. They apply to one server per PC, the one with
 **Use my VoxelPort perks on this server** turned on.
 
+## Custom tunnels and logs
+The Tunnel page can create up to 4 tunnels for any local port: Minecraft Java, Minecraft Bedrock, or Custom TCP, UDP or
+both. Custom types are for any game and need a VoxelPort Supporter rank; the app enforces this, and refuses common
+remote-access, file-sharing, mail and database ports. A tunnel can use `name.voxelport.in` (supporters) or show the DNS
+record for the user's own domain. **Console Logs** shows what every VoxelPort tunnel reports, with player addresses hidden.
+Custom TCP/UDP needs agent 1.0.1 or newer.
+
 ## The agent, and how it updates
 
 PocketMC runs `voxelport-agent.exe` ([source](https://github.com/VOXELPORT/voxelport-agent)) from `tunnel\agent\<version>\`

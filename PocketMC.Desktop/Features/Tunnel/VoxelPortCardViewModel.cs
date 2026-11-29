@@ -37,14 +37,17 @@ public sealed class VoxelPortControl : IVoxelPortControl
     private readonly VoxelPortRuntime _runtime;
     private readonly VoxelPortAccount _account;
     private readonly VoxelPortTunnelCoordinator _coordinator;
+    private readonly CustomTunnelRunner _custom;
 
     public VoxelPortControl(
         ApplicationState applicationState,
         SettingsManager settingsManager,
         VoxelPortRuntime runtime,
         VoxelPortAccount account,
-        VoxelPortTunnelCoordinator coordinator)
+        VoxelPortTunnelCoordinator coordinator,
+        CustomTunnelRunner custom)
     {
+        _custom = custom;
         _applicationState = applicationState;
         _settingsManager = settingsManager;
         _runtime = runtime;
@@ -60,18 +63,32 @@ public sealed class VoxelPortControl : IVoxelPortControl
     public Task<VoxelPortAccountStatus> AccountAsync(VoxelPortAccountCommand command, Action<string>? onSignInUrl, CancellationToken token) =>
         _account.RunAsync(VoxelPortRuntime.DataIn(_applicationState.GetRequiredAppRootPath()), command, onSignInUrl, token);
 
-    public IReadOnlyList<VoxelPortTunnelInfo> Tunnels => _coordinator.Tunnels;
+    public IReadOnlyList<VoxelPortTunnelInfo> Tunnels => _coordinator.Tunnels
+        .Concat(_custom.Tunnels
+            .Select(t => (Tunnel: t, _custom.StatusOf(t.Id).Address))
+            .Where(x => x.Address != null)
+            .Select(x => new VoxelPortTunnelInfo(x.Tunnel.Name, x.Address!, null, x.Tunnel.UsePerks)))
+        .ToArray();
 
-    public string? Rank => _coordinator.Rank;
+    public string? Rank => _coordinator.Rank ?? _custom.PerksRank;
 
     public string? Message => _coordinator.Message;
 
-    public Task<bool> ChangeAddressAsync(string? name) => _coordinator.ChangeAddressAsync(name);
+    public async Task<bool> ChangeAddressAsync(string? name) =>
+        await _coordinator.ChangeAddressAsync(name) || await _custom.SendToPerksTunnelAsync(name == null ? "release" : $"claim {name}");
 
     public event Action? TunnelsChanged
     {
-        add => _coordinator.TunnelsChanged += value;
-        remove => _coordinator.TunnelsChanged -= value;
+        add
+        {
+            _coordinator.TunnelsChanged += value;
+            _custom.Changed += value;
+        }
+        remove
+        {
+            _coordinator.TunnelsChanged -= value;
+            _custom.Changed -= value;
+        }
     }
 
     public string NewServerRegion
@@ -259,9 +276,10 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
 
     public void Attach()
     {
+        _screen = System.Threading.SynchronizationContext.Current;
         if (!_attached)
         {
-            _control.TunnelsChanged += ShowTunnels;
+            _control.TunnelsChanged += OnTunnelsChanged;
             _attached = true;
         }
 
@@ -272,8 +290,21 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
 
     public void Detach()
     {
-        _control.TunnelsChanged -= ShowTunnels;
+        _control.TunnelsChanged -= OnTunnelsChanged;
         _attached = false;
+    }
+
+    private System.Threading.SynchronizationContext? _screen;
+
+    private void OnTunnelsChanged()
+    {
+        if (_screen != null && _screen != System.Threading.SynchronizationContext.Current)
+        {
+            _screen.Post(_ => ShowTunnels(), null);
+            return;
+        }
+
+        ShowTunnels();
     }
 
     private void ShowTunnels()

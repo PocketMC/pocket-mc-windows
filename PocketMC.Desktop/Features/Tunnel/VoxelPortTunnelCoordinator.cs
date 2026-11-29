@@ -45,6 +45,8 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
     private readonly ApplicationState _applicationState;
     private readonly VoxelPortRuntime _runtime;
     private readonly VoxelPortUpdateSchedule? _updates;
+    private readonly CustomTunnelRunner? _custom;
+    private readonly TunnelLog? _log;
     private readonly VoxelPortLaunchArguments _launch;
     private readonly InstanceRegistry _registry;
     private readonly IServerLifecycleService _lifecycle;
@@ -65,9 +67,18 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         IDialogService dialogService,
         IAppDispatcher dispatcher,
         ILogger<VoxelPortTunnelCoordinator> logger,
-        VoxelPortUpdateSchedule? updates = null)
+        VoxelPortUpdateSchedule? updates = null,
+        CustomTunnelRunner? custom = null,
+        TunnelLog? log = null)
     {
         _updates = updates;
+        _custom = custom;
+        _log = log;
+        if (custom != null && applicationState.IsConfigured)
+        {
+            // Tunnels left enabled start with the app.
+            _ = custom.StartEnabledAsync();
+        }
         _applicationState = applicationState;
         _runtime = runtime;
         _launch = launch;
@@ -95,6 +106,12 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
                 existing.Vm = vm;
                 Show(existing);
                 return;
+            }
+
+            if (primary && _custom?.Tunnels.Any(t => t.Enabled && t.UsePerks) == true)
+            {
+                primary = false;
+                Message = "A custom tunnel is using your VoxelPort perks, so this server runs without them.";
             }
 
             session = new Session { Vm = vm, Primary = primary };
@@ -190,6 +207,18 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
 
     private void OnEvent(Session session, VoxelPortEvent e)
     {
+        string? said = e.Event switch
+        {
+            "online" => $"Online at {e.Address}",
+            "status" => e.State,
+            "error" or "log" => e.Message,
+            _ => null,
+        };
+        if (said != null)
+        {
+            _log?.Add(session.Vm.Name, said);
+        }
+
         switch (e.Event)
         {
             case "sign_in":
