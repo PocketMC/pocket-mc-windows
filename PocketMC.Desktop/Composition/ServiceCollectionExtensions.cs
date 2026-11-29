@@ -152,6 +152,18 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
                     (root, token) => runtime.EnsureInstalledAsync(root, null, token),
                     provider.GetService<Microsoft.Extensions.Logging.ILogger<VoxelPortLaunchArguments>>());
             });
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                var runtime = provider.GetRequiredService<VoxelPortRuntime>();
+                var schedule = new VoxelPortUpdateSchedule(
+                    () => state.IsConfigured && state.Settings.VoxelPortAutoUpdate,
+                    () => runtime.IsInstalled(state.GetRequiredAppRootPath()),
+                    token => runtime.CheckForUpdateAsync(state.GetRequiredAppRootPath(), token),
+                    provider.GetService<Microsoft.Extensions.Logging.ILogger<VoxelPortUpdateSchedule>>());
+                schedule.Start();
+                return schedule;
+            });
             services.AddSingleton<VoxelPortTunnelCoordinator>();
             services.AddSingleton<IVoxelPortControl, VoxelPortControl>();
             services.AddTransient<VoxelPortCardViewModel>();

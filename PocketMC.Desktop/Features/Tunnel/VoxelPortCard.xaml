@@ -56,6 +56,11 @@
                           AutomationProperties.Name="VoxelPort region for new servers"/>
             </StackPanel>
 
+            <WrapPanel Margin="0,10,0,0">
+                <CheckBox Content="Update the VoxelPort agent automatically" IsChecked="{Binding AutoUpdate}" Margin="0,0,12,0"/>
+                <TextBlock Text="{Binding VersionText}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </WrapPanel>
+
             <TextBlock Text="{Binding PerksText}" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
             <StackPanel Margin="0,8,0,0" Visibility="{Binding CanChangeAddress, Converter={StaticResource BoolToVis}}">
                 <WrapPanel>

@@ -44,6 +44,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
 
     private readonly ApplicationState _applicationState;
     private readonly VoxelPortRuntime _runtime;
+    private readonly VoxelPortUpdateSchedule? _updates;
     private readonly VoxelPortLaunchArguments _launch;
     private readonly InstanceRegistry _registry;
     private readonly IServerLifecycleService _lifecycle;
@@ -63,8 +64,10 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         JobObject jobObject,
         IDialogService dialogService,
         IAppDispatcher dispatcher,
-        ILogger<VoxelPortTunnelCoordinator> logger)
+        ILogger<VoxelPortTunnelCoordinator> logger,
+        VoxelPortUpdateSchedule? updates = null)
     {
+        _updates = updates;
         _applicationState = applicationState;
         _runtime = runtime;
         _launch = launch;

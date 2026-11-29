@@ -23,6 +23,7 @@ namespace PocketMC.Domain.Models
         /// <summary>The public address provider new servers start with. See <see cref="TunnelProviders"/>.</summary>
         public string NewServerTunnelProvider { get; set; } = TunnelProviders.Playit;
         public string NewServerVoxelPortRegion { get; set; } = VoxelPortRegions.Auto;
+        public bool VoxelPortAutoUpdate { get; set; } = true;
         public PlayitPartnerConnection? PlayitPartnerConnection { get; set; }
         public bool HasCompletedFirstLaunch { get; set; }
         public bool StartWithWindows { get; set; } = false;

@@ -23,6 +23,8 @@ public interface IVoxelPortControl
     event Action? TunnelsChanged;
     bool UseForNewServers { get; set; }
     string NewServerRegion { get; set; }
+    bool AutoUpdate { get; set; }
+    string? InstalledVersion { get; }
     string? Rank { get; }
     string? Message { get; }
     Task<bool> ChangeAddressAsync(string? name);
@@ -83,6 +85,20 @@ public sealed class VoxelPortControl : IVoxelPortControl
             _applicationState.Settings.NewServerVoxelPortRegion = value;
         }
     }
+
+    public bool AutoUpdate
+    {
+        get => _applicationState.Settings.VoxelPortAutoUpdate;
+        set
+        {
+            AppSettings settings = _settingsManager.Load();
+            settings.VoxelPortAutoUpdate = value;
+            _settingsManager.Save(settings);
+            _applicationState.Settings.VoxelPortAutoUpdate = value;
+        }
+    }
+
+    public string? InstalledVersion => _applicationState.IsConfigured ? _runtime.InstalledVersion(_applicationState.GetRequiredAppRootPath()) : null;
 
     public bool UseForNewServers
     {
@@ -221,6 +237,26 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
 
     public bool HasVoxelPortId => !string.IsNullOrEmpty(VoxelPortId);
 
+    public bool AutoUpdate
+    {
+        get => _control.AutoUpdate;
+        set
+        {
+            try
+            {
+                _control.AutoUpdate = value;
+            }
+            catch (Exception ex)
+            {
+                DetailText = ex.Message;
+            }
+
+            OnPropertyChanged(nameof(AutoUpdate));
+        }
+    }
+
+    public string VersionText => _control.InstalledVersion is string version ? $"Agent {version}" : string.Empty;
+
     public void Attach()
     {
         if (!_attached)
@@ -353,7 +389,7 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
     private void ShowNotInstalled()
     {
         StatusText = "Not installed";
-        DetailText = "VoxelPort is a small program PocketMC downloads once, about 4 MB.";
+        DetailText = "VoxelPort is a small program, about 4 MB. VoxelPort publishes signed updates for it.";
         ActionText = "Download VoxelPort";
         ShowAction = true;
         ShowSignOut = false;
@@ -362,6 +398,8 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
     private void Show(VoxelPortAccountStatus status)
     {
         VoxelPortId = status.Id;
+        OnPropertyChanged(nameof(VersionText));
+        OnPropertyChanged(nameof(AutoUpdate));
         string who = status.Name == null ? "your Discord account" : $"Discord: {status.Name}";
         StatusText = status.Allowed ? "Connected" : status.SignedIn ? "Join our Discord" : "Not signed in";
         DetailText = status.Allowed

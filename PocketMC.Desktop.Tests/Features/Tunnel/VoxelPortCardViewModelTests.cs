@@ -154,8 +154,26 @@ public sealed class VoxelPortCardViewModelTests
         Assert.Equal("0123456789ab", card.VoxelPortId);
     }
 
+    [Fact]
+    public async Task AutomaticUpdates_AreOfferedAndTheVersionShown()
+    {
+        var control = new FakeControl { AutoUpdate = true, InstalledVersion = "1.0.0" };
+        var card = new VoxelPortCardViewModel(control);
+
+        await card.RefreshAsync();
+
+        Assert.True(card.AutoUpdate);
+        Assert.Equal("Agent 1.0.0", card.VersionText);
+
+        card.AutoUpdate = false;
+
+        Assert.False(control.AutoUpdate);
+    }
+
     private sealed class FakeControl : IVoxelPortControl
     {
+        public bool AutoUpdate { get; set; }
+        public string? InstalledVersion { get; set; }
         public string? Rank { get; set; }
         public string? Message { get; set; }
         public List<string?> Asked { get; } = new();
