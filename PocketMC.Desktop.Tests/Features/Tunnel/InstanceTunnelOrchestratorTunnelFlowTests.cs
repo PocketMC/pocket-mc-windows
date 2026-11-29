@@ -116,6 +116,7 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
         InstanceMetadata metadata = workspace.CreateInstance("Java VoxelPort", serverType: "Paper");
         workspace.WriteServerProperties(metadata.Id, "server-port=25565");
         metadata.TunnelProvider = TunnelProviders.VoxelPort;
+        metadata.VoxelPortRegion = "eu";
         workspace.InstanceManager.SaveMetadata(metadata, workspace.Registry.GetPath(metadata.Id)!);
         int playitCalls = 0;
         PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ =>
@@ -132,6 +133,7 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 
         Assert.Equal(metadata.Id, Assert.Single(sharing.Shared).Id);
         Assert.Contains(sharing.Ports, p => p == 25565);
+        Assert.Equal("eu", sharing.Region);
         Assert.Equal(0, playitCalls);
         Assert.True(await orchestrator.EnsureSimpleVoiceChatBeforeStartAsync(vm, isBeforeLaunch: true));
     }
@@ -141,8 +143,11 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
         public List<InstanceCardViewModel> Shared { get; } = new();
         public List<int> Ports { get; } = new();
 
-        public void Share(InstanceCardViewModel vm, IReadOnlyList<PocketMC.Application.Services.Networking.PortCheckRequest> requests)
+        public string? Region { get; private set; }
+
+        public void Share(InstanceCardViewModel vm, IReadOnlyList<PocketMC.Application.Services.Networking.PortCheckRequest> requests, string region)
         {
+            Region = region;
             Shared.Add(vm);
             Ports.AddRange(requests.Select(r => r.Port));
         }

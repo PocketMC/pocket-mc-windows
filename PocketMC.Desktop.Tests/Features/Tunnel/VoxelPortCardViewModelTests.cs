@@ -102,8 +102,23 @@ public sealed class VoxelPortCardViewModelTests
         Assert.True(control.UseForNewServers);
     }
 
+    [Fact]
+    public void TheRegionForNewServers_IsOfferedAndSaved()
+    {
+        var control = new FakeControl();
+        var card = new VoxelPortCardViewModel(control);
+
+        Assert.Equal(new[] { "auto", "in", "eu", "la" }, card.Regions.Select(r => r.Key));
+        Assert.Equal("auto", card.NewServerRegion);
+
+        card.NewServerRegion = "la";
+
+        Assert.Equal("la", control.NewServerRegion);
+    }
+
     private sealed class FakeControl : IVoxelPortControl
     {
+        public string NewServerRegion { get; set; } = "auto";
         public bool IsInstalled { get; set; } = true;
         public string? Fail { get; set; }
         public bool SignedIn { get; set; }

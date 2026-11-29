@@ -839,8 +839,7 @@ namespace PocketMC.Desktop.Features.Console
 
             try
             {
-                var agentState = await _agentProvisioning.GetConnectionStateAsync();
-                if (agentState != PocketMC.Infrastructure.Tunnel.AgentConnectionState.Connected && agentState != PocketMC.Infrastructure.Tunnel.AgentConnectionState.Connecting)
+                if (await PocketMC.Desktop.Features.Tunnel.PlayitStartWarning.IsNeededAsync(_metadata.TunnelProvider, () => _agentProvisioning.GetConnectionStateAsync()))
                 {
                     var dialog = new PocketMC.Desktop.Features.Tunnel.PreStartAgentWarningWindow(_agentProvisioning)
                     {

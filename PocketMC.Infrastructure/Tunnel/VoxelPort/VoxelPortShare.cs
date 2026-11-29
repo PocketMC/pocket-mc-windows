@@ -68,7 +68,7 @@ public sealed record VoxelPortEvent(
 public static class VoxelPortArguments
 {
     /// <summary>Returns null when there is nothing VoxelPort can share. Simple Voice Chat is not shared yet.</summary>
-    public static IReadOnlyList<string>? Build(string dataDirectory, Guid instanceId, IReadOnlyList<PortCheckRequest> requests)
+    public static IReadOnlyList<string>? Build(string dataDirectory, Guid instanceId, IReadOnlyList<PortCheckRequest> requests, string region = VoxelPortRegions.Auto)
     {
         var shared = requests
             .Where(r => r.IpMode != PortIpMode.IPv6 && r.BindingRole != PortBindingRole.SimpleVoiceChat && r.Engine != PortEngine.SimpleVoiceChat)
@@ -101,6 +101,12 @@ public static class VoxelPortArguments
         {
             arguments.Add("--bedrock-port");
             arguments.Add(geyser.Port.ToString(CultureInfo.InvariantCulture));
+        }
+
+        if (VoxelPortRegions.IsFixed(region))
+        {
+            arguments.Add("--region");
+            arguments.Add(region);
         }
 
         return arguments;

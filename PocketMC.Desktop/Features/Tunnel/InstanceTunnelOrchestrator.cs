@@ -79,7 +79,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if ((_registry.GetById(vm.Id)?.TunnelProvider == TunnelProviders.VoxelPort))
             {
-                _voxelPort?.Share(vm, BuildTunnelRequests(vm));
+                _voxelPort?.Share(vm, BuildTunnelRequests(vm), _registry.GetById(vm.Id)!.VoxelPortRegion);
                 return;
             }
 

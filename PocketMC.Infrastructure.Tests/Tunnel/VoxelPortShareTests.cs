@@ -69,6 +69,24 @@ public class VoxelPortShareTests
         Assert.Equal(new[] { "--data", "d", "tunnel", "--server", Id.ToString("N"), "--port", "19132", "--bedrock-server" }, args);
     }
 
+    [Theory]
+    [InlineData("eu", true)]
+    [InlineData("la", true)]
+    [InlineData("in", true)]
+    [InlineData("auto", false)]
+    [InlineData("", false)]
+    [InlineData("mars", false)]
+    public void Arguments_PassAKnownRegionAndOtherwiseLeaveItAutomatic(string region, bool passed)
+    {
+        var args = VoxelPortArguments.Build("d", Id, new[] { Request(25565, PortProtocol.Tcp, PortBindingRole.JavaServer, PortEngine.Java) }, region)!;
+
+        Assert.Equal(passed, args.Contains("--region"));
+        if (passed)
+        {
+            Assert.Equal(region, args[^1]);
+        }
+    }
+
     [Fact]
     public void Arguments_NothingToShareGivesNothing() => Assert.Null(VoxelPortArguments.Build("d", Id, Array.Empty<PortCheckRequest>()));
 

@@ -228,6 +228,7 @@ namespace PocketMC.Desktop.Features.Settings
             General.GeyserBedrockPort = Metadata.GeyserBedrockPort?.ToString() ?? "19132";
             General.AutoStartWithApp = Metadata.AutoStartWithApp;
             General.TunnelProvider = Metadata.TunnelProvider;
+            General.VoxelPortRegion = Metadata.VoxelPortRegion;
             Addons.AutoUpdateAddons = Metadata.AutoUpdateAddons;
             General.LoadIcon();
             Bedrock.ServerPortV6 = cfg.ServerPortV6;
@@ -576,6 +577,7 @@ namespace PocketMC.Desktop.Features.Settings
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;
             Metadata.TunnelProvider = General.TunnelProvider;
+            Metadata.VoxelPortRegion = General.VoxelPortRegion;
             Metadata.AutoUpdateAddons = Addons.AutoUpdateAddons;
             Metadata.CustomBackupDirectory = Backups.CustomBackupDirectory;
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;

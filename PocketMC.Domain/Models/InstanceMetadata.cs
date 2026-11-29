@@ -51,6 +51,9 @@ namespace PocketMC.Domain.Models
         /// <summary>Which service gives this instance its public address. See <see cref="TunnelProviders"/>.</summary>
         public string TunnelProvider { get; set; } = TunnelProviders.Playit;
 
+        /// <summary>Where the VoxelPort address should be. See <see cref="VoxelPortRegions"/>.</summary>
+        public string VoxelPortRegion { get; set; } = VoxelPortRegions.Auto;
+
         // Simple Voice Chat tunnel state
         public bool SimpleVoiceChatDetected { get; set; }
         public int? SimpleVoiceChatPort { get; set; }

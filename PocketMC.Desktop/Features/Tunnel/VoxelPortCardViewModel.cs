@@ -21,6 +21,7 @@ public interface IVoxelPortControl
     IReadOnlyList<VoxelPortTunnelInfo> Tunnels { get; }
     event Action? TunnelsChanged;
     bool UseForNewServers { get; set; }
+    string NewServerRegion { get; set; }
 }
 
 public sealed class VoxelPortControl : IVoxelPortControl
@@ -59,6 +60,18 @@ public sealed class VoxelPortControl : IVoxelPortControl
     {
         add => _coordinator.TunnelsChanged += value;
         remove => _coordinator.TunnelsChanged -= value;
+    }
+
+    public string NewServerRegion
+    {
+        get => _applicationState.Settings.NewServerVoxelPortRegion;
+        set
+        {
+            AppSettings settings = _settingsManager.Load();
+            settings.NewServerVoxelPortRegion = value;
+            _settingsManager.Save(settings);
+            _applicationState.Settings.NewServerVoxelPortRegion = value;
+        }
     }
 
     public bool UseForNewServers
@@ -162,6 +175,26 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
         }
     }
 
+    public IReadOnlyList<KeyValuePair<string, string>> Regions => VoxelPortRegions.Options;
+
+    public string NewServerRegion
+    {
+        get => _control.NewServerRegion;
+        set
+        {
+            try
+            {
+                _control.NewServerRegion = value;
+            }
+            catch (Exception ex)
+            {
+                DetailText = ex.Message;
+            }
+
+            OnPropertyChanged(nameof(NewServerRegion));
+        }
+    }
+
     public void Attach()
     {
         if (!_attached)
@@ -172,6 +205,7 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
 
         ShowTunnels();
         OnPropertyChanged(nameof(UseForNewServers));
+        OnPropertyChanged(nameof(NewServerRegion));
     }
 
     public void Detach()

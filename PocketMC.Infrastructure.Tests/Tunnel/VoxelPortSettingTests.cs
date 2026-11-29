@@ -20,10 +20,14 @@ public class VoxelPortSettingTests
             Assert.Equal(TunnelProviders.Playit, settings.NewServerTunnelProvider);
 
             settings.NewServerTunnelProvider = TunnelProviders.VoxelPort;
+            Assert.Equal(VoxelPortRegions.Auto, settings.NewServerVoxelPortRegion);
+            settings.NewServerVoxelPortRegion = "eu";
             manager.Save(settings);
             manager.Save(manager.Load());
 
-            Assert.Equal(TunnelProviders.VoxelPort, new SettingsManager(path).Load().NewServerTunnelProvider);
+            AppSettings reloaded = new SettingsManager(path).Load();
+            Assert.Equal(TunnelProviders.VoxelPort, reloaded.NewServerTunnelProvider);
+            Assert.Equal("eu", reloaded.NewServerVoxelPortRegion);
         }
         finally
         {

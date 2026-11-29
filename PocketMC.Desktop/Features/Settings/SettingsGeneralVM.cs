@@ -44,7 +44,8 @@ namespace PocketMC.Desktop.Features.Settings
         public string GeyserBedrockPort { get => _geyserBedrockPort; set { if (SetProperty(ref _geyserBedrockPort, value)) _markDirty(); } }
 
         private string _tunnelProvider = PocketMC.Domain.Models.TunnelProviders.Playit;
-        public string TunnelProvider { get => _tunnelProvider; set { if (SetProperty(ref _tunnelProvider, value)) _markDirty(); } }
+        public string TunnelProvider { get => _tunnelProvider; set { if (SetProperty(ref _tunnelProvider, value)) { _markDirty(); OnPropertyChanged(nameof(UsesVoxelPort)); } } }
+        public bool UsesVoxelPort => TunnelProvider == PocketMC.Domain.Models.TunnelProviders.VoxelPort;
 
         /// <summary>What the "public address" list offers: the saved value and the name shown.</summary>
         public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> TunnelProviderOptions { get; } = new[]
@@ -52,6 +53,10 @@ namespace PocketMC.Desktop.Features.Settings
             new System.Collections.Generic.KeyValuePair<string, string>(PocketMC.Domain.Models.TunnelProviders.Playit, "Playit.gg"),
             new System.Collections.Generic.KeyValuePair<string, string>(PocketMC.Domain.Models.TunnelProviders.VoxelPort, "VoxelPort"),
         };
+
+        private string _voxelPortRegion = PocketMC.Domain.Models.VoxelPortRegions.Auto;
+        public string VoxelPortRegion { get => _voxelPortRegion; set { if (SetProperty(ref _voxelPortRegion, value)) _markDirty(); } }
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> VoxelPortRegionOptions => PocketMC.Domain.Models.VoxelPortRegions.Options;
 
         private string? _serverIp;
         public string? ServerIp { get => _serverIp; set { if (SetProperty(ref _serverIp, value)) _markDirty(); } }

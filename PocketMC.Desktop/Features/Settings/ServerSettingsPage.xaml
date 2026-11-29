@@ -426,6 +426,17 @@
                                                       AutomationProperties.Name="Public address provider"
                                                       Width="220" HorizontalAlignment="Left"/>
 
+                                            <StackPanel Visibility="{Binding General.UsesVoxelPort, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="Server Region" Style="{StaticResource SettingsHeader}" Margin="0,12,0,4"/>
+                                                <TextBlock Text="Pick the region closest to your players. Changing it changes the server's address."
+                                                           FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                                <ComboBox ItemsSource="{Binding General.VoxelPortRegionOptions}"
+                                                          SelectedValue="{Binding General.VoxelPortRegion, Mode=TwoWay}"
+                                                          SelectedValuePath="Key" DisplayMemberPath="Value"
+                                                          AutomationProperties.Name="VoxelPort server region"
+                                                          Width="220" HorizontalAlignment="Left"/>
+                                            </StackPanel>
+
 
 
                                         </StackPanel>

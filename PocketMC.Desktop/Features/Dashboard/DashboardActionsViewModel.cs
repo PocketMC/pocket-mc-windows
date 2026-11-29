@@ -91,8 +91,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                 vm.UpdateState(ServerState.SettingUp);
                 onStarted(vm);
 
-                var agentState = await _agentProvisioning.GetConnectionStateAsync();
-                if (agentState != AgentConnectionState.Connected && agentState != AgentConnectionState.Connecting)
+                if (await PocketMC.Desktop.Features.Tunnel.PlayitStartWarning.IsNeededAsync(vm.Metadata.TunnelProvider, () => _agentProvisioning.GetConnectionStateAsync()))
                 {
                     var dialog = new PreStartAgentWarningWindow(_agentProvisioning)
                     {
@@ -270,8 +269,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                 vm.UpdateState(ServerState.SettingUp);
                 onStarted(vm);
 
-                var agentState = await _agentProvisioning.GetConnectionStateAsync();
-                if (agentState != AgentConnectionState.Connected && agentState != AgentConnectionState.Connecting)
+                if (await PocketMC.Desktop.Features.Tunnel.PlayitStartWarning.IsNeededAsync(vm.Metadata.TunnelProvider, () => _agentProvisioning.GetConnectionStateAsync()))
                 {
                     var dialog = new PreStartAgentWarningWindow(_agentProvisioning)
                     {

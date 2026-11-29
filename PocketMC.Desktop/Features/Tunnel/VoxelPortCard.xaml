@@ -42,6 +42,13 @@
 
             <CheckBox Content="Use VoxelPort for new servers" IsChecked="{Binding UseForNewServers}" Margin="0,14,0,0"/>
 
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <TextBlock Text="Region for new servers" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <ComboBox ItemsSource="{Binding Regions}" SelectedValue="{Binding NewServerRegion, Mode=TwoWay}"
+                          SelectedValuePath="Key" DisplayMemberPath="Value" Width="200"
+                          AutomationProperties.Name="VoxelPort region for new servers"/>
+            </StackPanel>
+
             <StackPanel Margin="0,14,0,0" Visibility="{Binding HasTunnels, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="Running now" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" Margin="0,0,0,6"/>
                 <ItemsControl ItemsSource="{Binding Tunnels}">

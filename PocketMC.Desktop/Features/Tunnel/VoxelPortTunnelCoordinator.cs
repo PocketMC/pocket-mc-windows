@@ -21,7 +21,7 @@ namespace PocketMC.Desktop.Features.Tunnel;
 public interface IVoxelPortSharing
 {
     /// <summary>Gives the instance a public address, or puts the one it already has back on its card.</summary>
-    void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests);
+    void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests, string region);
 }
 
 /// <summary>
@@ -67,7 +67,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         _lifecycle.OnInstanceStateChanged += OnInstanceStateChanged;
     }
 
-    public void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests)
+    public void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests, string region)
     {
         if (!_applicationState.IsConfigured)
         {
@@ -88,16 +88,16 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
             _sessions[vm.Id] = session;
         }
 
-        _ = StartAsync(session, requests);
+        _ = StartAsync(session, requests, region);
     }
 
-    private async Task StartAsync(Session session, IReadOnlyList<PortCheckRequest> requests)
+    private async Task StartAsync(Session session, IReadOnlyList<PortCheckRequest> requests, string region)
     {
         Guid id = session.Vm.Id;
         try
         {
             string root = _applicationState.GetRequiredAppRootPath();
-            IReadOnlyList<string>? arguments = VoxelPortArguments.Build(VoxelPortRuntime.DataIn(root), id, requests);
+            IReadOnlyList<string>? arguments = VoxelPortArguments.Build(VoxelPortRuntime.DataIn(root), id, requests, region);
             if (arguments == null)
             {
                 Forget(id, session);
