@@ -23,7 +23,10 @@ public sealed record VoxelPortEvent(
     string? Message = null,
     bool SignedIn = false,
     bool Allowed = false,
-    string? Name = null)
+    string? Name = null,
+    string? Rank = null,
+    string? VoiceAddress = null,
+    IReadOnlyList<string>? Args = null)
 {
     /// <summary>Returns null for anything that is not an event line.</summary>
     public static VoxelPortEvent? Parse(string line)
@@ -49,13 +52,25 @@ public sealed record VoxelPortEvent(
             }
 
             return new VoxelPortEvent(name, Text(root, "state"), Text(root, "url"), Text(root, "address"), bedrockHost, bedrockPort, Text(root, "message"),
-                Flag(root, "signed_in"), Flag(root, "allowed"), Text(root, "name"));
+                Flag(root, "signed_in"), Flag(root, "allowed"), Text(root, "name"),
+                Text(root, "rank"), VoiceOf(root), ArgsOf(root));
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    private static string? VoiceOf(JsonElement root) =>
+        root.TryGetProperty("voice", out JsonElement voice) && voice.ValueKind == JsonValueKind.Object &&
+        Text(voice, "host") is string host && voice.TryGetProperty("port", out JsonElement port) && port.TryGetInt32(out int number)
+            ? $"{host}:{number}"
+            : null;
+
+    private static IReadOnlyList<string>? ArgsOf(JsonElement root) =>
+        root.TryGetProperty("args", out JsonElement args) && args.ValueKind == JsonValueKind.Array
+            ? args.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.String).Select(a => a.GetString()!).ToArray()
+            : null;
 
     private static bool Flag(JsonElement element, string property) =>
         element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.True;
@@ -68,7 +83,7 @@ public sealed record VoxelPortEvent(
 public static class VoxelPortArguments
 {
     /// <summary>Returns null when there is nothing VoxelPort can share. Simple Voice Chat is not shared yet.</summary>
-    public static IReadOnlyList<string>? Build(string dataDirectory, Guid instanceId, IReadOnlyList<PortCheckRequest> requests, string region = VoxelPortRegions.Auto)
+    public static IReadOnlyList<string>? Build(string dataDirectory, Guid instanceId, IReadOnlyList<PortCheckRequest> requests, string region = VoxelPortRegions.Auto, bool primary = false)
     {
         var shared = requests
             .Where(r => r.IpMode != PortIpMode.IPv6 && r.BindingRole != PortBindingRole.SimpleVoiceChat && r.Engine != PortEngine.SimpleVoiceChat)
@@ -107,6 +122,19 @@ public static class VoxelPortArguments
         {
             arguments.Add("--region");
             arguments.Add(region);
+        }
+
+        if (primary)
+        {
+            arguments.Add("--primary");
+            // The relay only gives voice chat to Supporter Plus, and that goes with the account's identity.
+            PortCheckRequest? voice = requests.FirstOrDefault(r => r.IpMode != PortIpMode.IPv6 &&
+                (r.BindingRole == PortBindingRole.SimpleVoiceChat || r.Engine == PortEngine.SimpleVoiceChat));
+            if (voice != null)
+            {
+                arguments.Add("--voice-port");
+                arguments.Add(voice.Port.ToString(CultureInfo.InvariantCulture));
+            }
         }
 
         return arguments;
@@ -172,6 +200,26 @@ public sealed class VoxelPortShare : IDisposable
         {
             _running = false;
             _onExit();
+        }
+    }
+
+    /// <summary>Sends a command such as <c>claim name</c>. False when the program is not running.</summary>
+    public async Task<bool> SendAsync(string line)
+    {
+        if (!_running)
+        {
+            return false;
+        }
+
+        try
+        {
+            await _process.StandardInput.WriteLineAsync(line).ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync().ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            return false;
         }
     }
 

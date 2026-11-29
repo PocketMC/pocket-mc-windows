@@ -49,6 +49,18 @@
                           AutomationProperties.Name="VoxelPort region for new servers"/>
             </StackPanel>
 
+            <TextBlock Text="{Binding PerksText}" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <StackPanel Margin="0,8,0,0" Visibility="{Binding CanChangeAddress, Converter={StaticResource BoolToVis}}">
+                <WrapPanel>
+                    <TextBlock Text="Custom address" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBox Text="{Binding AddressName, UpdateSourceTrigger=PropertyChanged}" Width="160" AutomationProperties.Name="Custom address name"/>
+                    <TextBlock Text=".voxelport.in" VerticalAlignment="Center" Margin="4,0,10,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <ui:Button Content="Claim" Appearance="Secondary" Margin="0,0,8,0" AutomationProperties.Name="Claim the custom address" Click="Claim_Click"/>
+                    <ui:Button Content="Remove" Appearance="Secondary" AutomationProperties.Name="Remove the custom address" Click="Release_Click"/>
+                </WrapPanel>
+            </StackPanel>
+            <TextBlock Text="{Binding AddressMessage}" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+
             <StackPanel Margin="0,14,0,0" Visibility="{Binding HasTunnels, Converter={StaticResource BoolToVis}}">
                 <TextBlock Text="Running now" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" Margin="0,0,0,6"/>
                 <ItemsControl ItemsSource="{Binding Tunnels}">

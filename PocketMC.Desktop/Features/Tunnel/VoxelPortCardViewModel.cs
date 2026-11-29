@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PocketMC.Application.Services.Shell;
@@ -10,7 +11,7 @@ using PocketMC.Infrastructure.Tunnel.VoxelPort;
 
 namespace PocketMC.Desktop.Features.Tunnel;
 
-public sealed record VoxelPortTunnelInfo(string ServerName, string Address, string? BedrockAddress);
+public sealed record VoxelPortTunnelInfo(string ServerName, string Address, string? BedrockAddress, bool Primary = false);
 
 /// <summary>What the VoxelPort card needs from the rest of the app.</summary>
 public interface IVoxelPortControl
@@ -22,6 +23,9 @@ public interface IVoxelPortControl
     event Action? TunnelsChanged;
     bool UseForNewServers { get; set; }
     string NewServerRegion { get; set; }
+    string? Rank { get; }
+    string? Message { get; }
+    Task<bool> ChangeAddressAsync(string? name);
 }
 
 public sealed class VoxelPortControl : IVoxelPortControl
@@ -55,6 +59,12 @@ public sealed class VoxelPortControl : IVoxelPortControl
         _account.RunAsync(VoxelPortRuntime.DataIn(_applicationState.GetRequiredAppRootPath()), command, onSignInUrl, token);
 
     public IReadOnlyList<VoxelPortTunnelInfo> Tunnels => _coordinator.Tunnels;
+
+    public string? Rank => _coordinator.Rank;
+
+    public string? Message => _coordinator.Message;
+
+    public Task<bool> ChangeAddressAsync(string? name) => _coordinator.ChangeAddressAsync(name);
 
     public event Action? TunnelsChanged
     {
@@ -214,7 +224,49 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
         _attached = false;
     }
 
-    private void ShowTunnels() => Tunnels = _control.Tunnels;
+    private void ShowTunnels()
+    {
+        Tunnels = _control.Tunnels;
+        OnPropertyChanged(nameof(PerksText));
+        OnPropertyChanged(nameof(CanChangeAddress));
+        if (_control.Message != null)
+        {
+            AddressMessage = _control.Message;
+        }
+    }
+
+    /// <summary>What the account's rank gives, as the relay reports it for the server that uses the account.</summary>
+    public string PerksText => _control.Rank switch
+    {
+        "supporter_plus" => "Supporter Plus: custom address and voice chat.",
+        "supporter" => "Supporter: custom address.",
+        "free" => "Free: supporter perks are given on our Discord server.",
+        _ => "Supporter perks show here while a server that uses them is running.",
+    };
+
+    /// <summary>An address can only be changed through the running server that uses the account.</summary>
+    public bool CanChangeAddress => Tunnels.Any(t => t.Primary);
+
+    private string _addressName = string.Empty;
+    public string AddressName { get => _addressName; set => SetProperty(ref _addressName, value); }
+
+    private string _addressMessage = string.Empty;
+    public string AddressMessage { get => _addressMessage; private set => SetProperty(ref _addressMessage, value); }
+
+    public async Task ClaimAddressAsync()
+    {
+        string name = AddressName.Trim().ToLowerInvariant();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(name, "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
+        {
+            AddressMessage = "Use letters, digits and -, for example my-smp.";
+            return;
+        }
+
+        AddressMessage = await _control.ChangeAddressAsync(name) ? "Asking for your address..." : "Start the server that uses your perks first.";
+    }
+
+    public async Task ReleaseAddressAsync() =>
+        AddressMessage = await _control.ChangeAddressAsync(null) ? "Removing your address..." : "Start the server that uses your perks first.";
 
     public Task RefreshAsync() => Do(async token =>
     {

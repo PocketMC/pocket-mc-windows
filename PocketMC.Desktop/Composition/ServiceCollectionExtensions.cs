@@ -135,6 +135,17 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
                 var state = provider.GetRequiredService<ApplicationState>();
                 return new VoxelPortAccount(VoxelPortAccount.Installed(() => state.GetRequiredAppRootPath()));
             });
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                var runtime = provider.GetRequiredService<VoxelPortRuntime>();
+                var geyser = provider.GetRequiredService<PocketMC.Application.Interfaces.Instances.IGeyserDetector>();
+                return new VoxelPortLaunchArguments(
+                    VoxelPortAccount.Installed(() => state.GetRequiredAppRootPath()),
+                    geyser.IsGeyserInstalled,
+                    (root, token) => runtime.EnsureInstalledAsync(root, null, token),
+                    provider.GetService<Microsoft.Extensions.Logging.ILogger<VoxelPortLaunchArguments>>());
+            });
             services.AddSingleton<VoxelPortTunnelCoordinator>();
             services.AddSingleton<IVoxelPortControl, VoxelPortControl>();
             services.AddTransient<VoxelPortCardViewModel>();

@@ -58,6 +58,9 @@ namespace PocketMC.Desktop.Features.Settings
         public string VoxelPortRegion { get => _voxelPortRegion; set { if (SetProperty(ref _voxelPortRegion, value)) _markDirty(); } }
         public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> VoxelPortRegionOptions => PocketMC.Domain.Models.VoxelPortRegions.Options;
 
+        private bool _voxelPortPrimary;
+        public bool VoxelPortPrimary { get => _voxelPortPrimary; set { if (SetProperty(ref _voxelPortPrimary, value)) _markDirty(); } }
+
         private string? _serverIp;
         public string? ServerIp { get => _serverIp; set { if (SetProperty(ref _serverIp, value)) _markDirty(); } }
 

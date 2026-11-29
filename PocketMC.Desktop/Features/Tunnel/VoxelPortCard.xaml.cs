@@ -30,6 +30,10 @@ public partial class VoxelPortCard : UserControl
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await _viewModel.RefreshAsync();
 
+    private async void Claim_Click(object sender, RoutedEventArgs e) => await _viewModel.ClaimAddressAsync();
+
+    private async void Release_Click(object sender, RoutedEventArgs e) => await _viewModel.ReleaseAddressAsync();
+
     private void Cancel_Click(object sender, RoutedEventArgs e) => _viewModel.Cancel();
 
     private void Discord_Click(object sender, RoutedEventArgs e) =>

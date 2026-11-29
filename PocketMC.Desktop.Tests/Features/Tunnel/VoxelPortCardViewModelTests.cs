@@ -116,8 +116,43 @@ public sealed class VoxelPortCardViewModelTests
         Assert.Equal("la", control.NewServerRegion);
     }
 
+    [Fact]
+    public async Task PerksAndTheCustomAddress_FollowTheServerThatUsesTheAccount()
+    {
+        var control = new FakeControl();
+        var card = new VoxelPortCardViewModel(control);
+        card.Attach();
+        Assert.False(card.CanChangeAddress);
+
+        control.Tunnels = new[] { new VoxelPortTunnelInfo("SMP", "play.voxelport.in:26001", null, Primary: true) };
+        control.Rank = "supporter_plus";
+        control.Raise();
+
+        Assert.True(card.CanChangeAddress);
+        Assert.Contains("voice chat", card.PerksText);
+
+        card.AddressName = "bad name!";
+        await card.ClaimAddressAsync();
+        Assert.Empty(control.Asked);
+
+        card.AddressName = " My-SMP ";
+        await card.ClaimAddressAsync();
+        await card.ReleaseAddressAsync();
+        Assert.Equal(new string?[] { "my-smp", null }, control.Asked);
+    }
+
     private sealed class FakeControl : IVoxelPortControl
     {
+        public string? Rank { get; set; }
+        public string? Message { get; set; }
+        public List<string?> Asked { get; } = new();
+
+        public Task<bool> ChangeAddressAsync(string? name)
+        {
+            Asked.Add(name);
+            return Task.FromResult(true);
+        }
+
         public string NewServerRegion { get; set; } = "auto";
         public bool IsInstalled { get; set; } = true;
         public string? Fail { get; set; }

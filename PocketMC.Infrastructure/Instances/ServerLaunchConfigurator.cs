@@ -22,6 +22,7 @@ public class ServerLaunchConfigurator
     private readonly JavaLaunchConfigurator _javaConfigurator;
     private readonly BedrockLaunchConfigurator _bedrockConfigurator;
     private readonly PocketMineLaunchConfigurator _pocketmineConfigurator;
+    private readonly Tunnel.VoxelPort.VoxelPortLaunchArguments? _voxelPort;
 
     internal Func<int, string, Task<bool>> ConfirmJavaDownloadPrompt
     {
@@ -32,8 +33,10 @@ public class ServerLaunchConfigurator
     public ServerLaunchConfigurator(
         JavaLaunchConfigurator javaConfigurator,
         BedrockLaunchConfigurator bedrockConfigurator,
-        PocketMineLaunchConfigurator pocketmineConfigurator)
+        PocketMineLaunchConfigurator pocketmineConfigurator,
+        Tunnel.VoxelPort.VoxelPortLaunchArguments? voxelPort = null)
     {
+        _voxelPort = voxelPort;
         _javaConfigurator = javaConfigurator;
         _bedrockConfigurator = bedrockConfigurator;
         _pocketmineConfigurator = pocketmineConfigurator;
@@ -78,6 +81,12 @@ public class ServerLaunchConfigurator
         }
 
         // Java servers
-        return await _javaConfigurator.ConfigureAsync(meta, workingDir, appRootPath, onLog, onStateChange, cancellationToken);
+        ProcessStartInfo java = await _javaConfigurator.ConfigureAsync(meta, workingDir, appRootPath, onLog, onStateChange, cancellationToken);
+        if (_voxelPort != null)
+        {
+            await _voxelPort.ApplyAsync(java, meta, workingDir, appRootPath, cancellationToken);
+        }
+
+        return java;
     }
 }

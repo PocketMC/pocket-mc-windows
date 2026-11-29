@@ -17,7 +17,7 @@ public sealed class VoxelPortRuntime
 {
     public const string ExecutableName = "voxelport-tui.exe";
     public const string DownloadUrl = "https://cli.voxelport.in/pocketmc/1/voxelport-tui.exe";
-    public const string ExpectedSha256 = "b89d8e8abb3230541443d415be157798c33faf0833ebf4ce761ba50b3218781c";
+    public const string ExpectedSha256 = "270a91f993ae9d5cf5302cfa064f74135bb622b8ae42d39750e4c08806e681bd";
 
     public delegate Task Download(string url, string destinationPath, string expectedSha256, IProgress<DownloadProgress>? progress, CancellationToken token);
 

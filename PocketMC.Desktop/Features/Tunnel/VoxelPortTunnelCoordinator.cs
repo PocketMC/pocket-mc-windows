@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using PocketMC.Application.Interfaces;
 using PocketMC.Application.Interfaces.Instances;
+using PocketMC.Application.Services.Instances;
 using PocketMC.Application.Services.Networking;
 using PocketMC.Application.Services.Shell;
 using PocketMC.Desktop.Core.Interfaces;
@@ -21,7 +22,7 @@ namespace PocketMC.Desktop.Features.Tunnel;
 public interface IVoxelPortSharing
 {
     /// <summary>Gives the instance a public address, or puts the one it already has back on its card.</summary>
-    void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests, string region);
+    void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests, string region, bool primary);
 }
 
 /// <summary>
@@ -36,10 +37,15 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         public VoxelPortShare? Share { get; set; }
         public VoxelPortEvent? Online { get; set; }
         public string? LastError { get; set; }
+        public bool Primary { get; init; }
+        public string? Rank { get; set; }
+        public bool RestartHintShown { get; set; }
     }
 
     private readonly ApplicationState _applicationState;
     private readonly VoxelPortRuntime _runtime;
+    private readonly VoxelPortLaunchArguments _launch;
+    private readonly InstanceRegistry _registry;
     private readonly IServerLifecycleService _lifecycle;
     private readonly JobObject _jobObject;
     private readonly IDialogService _dialogService;
@@ -51,6 +57,8 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
     public VoxelPortTunnelCoordinator(
         ApplicationState applicationState,
         VoxelPortRuntime runtime,
+        VoxelPortLaunchArguments launch,
+        InstanceRegistry registry,
         IServerLifecycleService lifecycle,
         JobObject jobObject,
         IDialogService dialogService,
@@ -59,6 +67,8 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
     {
         _applicationState = applicationState;
         _runtime = runtime;
+        _launch = launch;
+        _registry = registry;
         _lifecycle = lifecycle;
         _jobObject = jobObject;
         _dialogService = dialogService;
@@ -67,7 +77,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         _lifecycle.OnInstanceStateChanged += OnInstanceStateChanged;
     }
 
-    public void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests, string region)
+    public void Share(InstanceCardViewModel vm, IReadOnlyList<PortCheckRequest> requests, string region, bool primary)
     {
         if (!_applicationState.IsConfigured)
         {
@@ -84,11 +94,15 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
                 return;
             }
 
-            session = new Session { Vm = vm };
+            session = new Session { Vm = vm, Primary = primary };
             _sessions[vm.Id] = session;
         }
 
         _ = StartAsync(session, requests, region);
+        if (!primary && requests.Any(r => r.Engine == PortEngine.SimpleVoiceChat || r.BindingRole == PortBindingRole.SimpleVoiceChat))
+        {
+            _dispatcher.Invoke(() => vm.SetSimpleVoiceChatWarning("Voice chat through VoxelPort needs Supporter Plus: turn on \"Use my VoxelPort perks\" for this server."));
+        }
     }
 
     private async Task StartAsync(Session session, IReadOnlyList<PortCheckRequest> requests, string region)
@@ -97,7 +111,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         try
         {
             string root = _applicationState.GetRequiredAppRootPath();
-            IReadOnlyList<string>? arguments = VoxelPortArguments.Build(VoxelPortRuntime.DataIn(root), id, requests, region);
+            IReadOnlyList<string>? arguments = VoxelPortArguments.Build(VoxelPortRuntime.DataIn(root), id, requests, region, session.Primary);
             if (arguments == null)
             {
                 Forget(id, session);
@@ -160,7 +174,8 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
                     .Select(s => new VoxelPortTunnelInfo(
                         s.Vm.Name,
                         s.Online!.Address!,
-                        s.Online.BedrockHost != null ? $"{s.Online.BedrockHost}:{s.Online.BedrockPort}" : null))
+                        s.Online.BedrockHost != null ? $"{s.Online.BedrockHost}:{s.Online.BedrockPort}" : null,
+                        s.Primary))
                     .ToArray();
             }
         }
@@ -181,16 +196,91 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
             case "online":
                 session.Online = e;
                 Show(session);
+                CheckBedrock(session, e);
+                NotifyTunnels();
+                break;
+            case "rank":
+                session.Rank = e.Rank;
+                NotifyTunnels();
+                break;
+            case "voice":
+                if (e.VoiceAddress != null)
+                {
+                    ShowVoice(session, e.VoiceAddress);
+                }
+
+                break;
+            case "name":
+                Message = string.IsNullOrEmpty(e.Address) ? "Your custom address was removed." : $"Your address is {e.Address}";
                 NotifyTunnels();
                 break;
             case "error":
                 session.LastError = e.Message;
+                Message = e.Message;
+                NotifyTunnels();
                 _logger.LogWarning("VoxelPort: {Message}", e.Message);
                 break;
             case "log":
                 _logger.LogInformation("VoxelPort: {Message}", e.Message);
                 break;
         }
+    }
+
+    /// <summary>The last thing VoxelPort had to say about an address or a refusal.</summary>
+    public string? Message { get; private set; }
+
+    /// <summary>The Supporter rank the relay reported for the server that uses the account's identity.</summary>
+    public string? Rank
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _sessions.Values.FirstOrDefault(s => s.Primary)?.Rank;
+            }
+        }
+    }
+
+    /// <summary>Claims a custom address, or releases the current one when <paramref name="name"/> is null.</summary>
+    public async Task<bool> ChangeAddressAsync(string? name)
+    {
+        VoxelPortShare? share;
+        lock (_lock)
+        {
+            share = _sessions.Values.FirstOrDefault(s => s.Primary && s.Online != null)?.Share;
+        }
+
+        return share != null && await share.SendAsync(name == null ? "release" : $"claim {name}");
+    }
+
+    /// <summary>Geyser reads the public address when Java starts, so a first or changed address needs one restart.</summary>
+    private void CheckBedrock(Session session, VoxelPortEvent online)
+    {
+        if (session.RestartHintShown || online.BedrockHost == null || online.BedrockPort is not int port ||
+            _launch.AdvertisedFor(session.Vm.Id) == $"{online.BedrockHost}:{port}")
+        {
+            return;
+        }
+
+        session.RestartHintShown = true;
+        Warn($"Restart '{session.Vm.Name}' once so Bedrock players can join.\n\nGeyser needs to start knowing its public address, {online.BedrockHost}:{port}.");
+    }
+
+    private void ShowVoice(Session session, string address)
+    {
+        InstanceCardViewModel vm = session.Vm;
+        string? folder = _registry.GetPath(vm.Id);
+        bool changed = folder != null && SimpleVoiceChatConfigService.TryPatchVoiceHost(folder, address);
+        _dispatcher.Invoke(() =>
+        {
+            _applicationState.SetVoiceChatTunnelAddress(vm.Id, address);
+            vm.VoiceChatTunnelAddress = address;
+            vm.ClearSimpleVoiceChatWarning();
+            if (changed)
+            {
+                vm.SetSimpleVoiceChatWarning("Restart required for Simple Voice Chat tunnel changes to apply.");
+            }
+        });
     }
 
     private void Show(Session session)
@@ -232,6 +322,8 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         _applicationState.SetNumericTunnelAddress(vm.Id, string.Empty);
         _applicationState.SetBedrockTunnelAddress(vm.Id, string.Empty);
         _applicationState.SetBedrockNumericTunnelAddress(vm.Id, string.Empty);
+        _applicationState.SetVoiceChatTunnelAddress(vm.Id, string.Empty);
+        vm.VoiceChatTunnelAddress = null;
         vm.TunnelAddress = null;
         vm.NumericTunnelAddress = null;
         vm.BedrockTunnelAddress = null;

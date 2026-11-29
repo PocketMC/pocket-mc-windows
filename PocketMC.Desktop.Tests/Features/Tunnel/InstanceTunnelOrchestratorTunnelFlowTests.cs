@@ -145,7 +145,7 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 
         public string? Region { get; private set; }
 
-        public void Share(InstanceCardViewModel vm, IReadOnlyList<PocketMC.Application.Services.Networking.PortCheckRequest> requests, string region)
+        public void Share(InstanceCardViewModel vm, IReadOnlyList<PocketMC.Application.Services.Networking.PortCheckRequest> requests, string region, bool primary)
         {
             Region = region;
             Shared.Add(vm);
