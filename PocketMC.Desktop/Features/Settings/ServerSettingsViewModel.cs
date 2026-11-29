@@ -227,6 +227,7 @@ namespace PocketMC.Desktop.Features.Settings
             General.ServerIp = cfg.ServerIp;
             General.GeyserBedrockPort = Metadata.GeyserBedrockPort?.ToString() ?? "19132";
             General.AutoStartWithApp = Metadata.AutoStartWithApp;
+            General.TunnelProvider = Metadata.TunnelProvider;
             Addons.AutoUpdateAddons = Metadata.AutoUpdateAddons;
             General.LoadIcon();
             Bedrock.ServerPortV6 = cfg.ServerPortV6;
@@ -321,6 +322,14 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task ResolveTunnelAddressAsync(PlayitApiClient client)
         {
+            if (Metadata.TunnelProvider == TunnelProviders.VoxelPort)
+            {
+                // Looking this up must not create Playit tunnels the instance does not use.
+                PlayitAddress = "This server uses VoxelPort. Its address shows on the dashboard while it runs.";
+                if (HasGeyser) PlayitBedrockAddress = PlayitAddress;
+                return;
+            }
+
             if (!int.TryParse(General.ServerPort, out int port))
             {
                 PlayitAddress = "⚠ Invalid port number.";
@@ -566,6 +575,7 @@ namespace PocketMC.Desktop.Features.Settings
             Metadata.Name = General.InstanceName;
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;
+            Metadata.TunnelProvider = General.TunnelProvider;
             Metadata.AutoUpdateAddons = Addons.AutoUpdateAddons;
             Metadata.CustomBackupDirectory = Backups.CustomBackupDirectory;
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;

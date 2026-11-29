@@ -416,6 +416,16 @@
                                                 </StackPanel>
                                             </Grid>
 
+                                            <!-- Public address provider -->
+                                            <TextBlock Text="Public Address" Style="{StaticResource SettingsHeader}" Margin="0,16,0,4"/>
+                                            <TextBlock Text="The service that lets friends join without port forwarding. VoxelPort asks you to sign in with Discord once. Takes effect the next time the server starts."
+                                                       FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                            <ComboBox ItemsSource="{Binding General.TunnelProviderOptions}"
+                                                      SelectedValue="{Binding General.TunnelProvider, Mode=TwoWay}"
+                                                      SelectedValuePath="Key" DisplayMemberPath="Value"
+                                                      AutomationProperties.Name="Public address provider"
+                                                      Width="220" HorizontalAlignment="Left"/>
+
 
 
                                         </StackPanel>

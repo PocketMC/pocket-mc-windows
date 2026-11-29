@@ -127,6 +127,8 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
             services.AddSingleton<ShellStartupCoordinator>();
             services.AddSingleton<ShellViewModel>();
             services.AddSingleton<TrayIconViewModel>();
+            services.AddSingleton<VoxelPortTunnelCoordinator>();
+            services.AddSingleton<IVoxelPortSharing>(provider => provider.GetRequiredService<VoxelPortTunnelCoordinator>());
             services.AddSingleton<InstanceTunnelOrchestrator>();
             services.AddSingleton<IPlayitDialogService, PlayitDialogService>();
 

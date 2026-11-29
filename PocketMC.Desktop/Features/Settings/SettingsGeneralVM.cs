@@ -43,6 +43,16 @@ namespace PocketMC.Desktop.Features.Settings
         private string _geyserBedrockPort = "19132";
         public string GeyserBedrockPort { get => _geyserBedrockPort; set { if (SetProperty(ref _geyserBedrockPort, value)) _markDirty(); } }
 
+        private string _tunnelProvider = PocketMC.Domain.Models.TunnelProviders.Playit;
+        public string TunnelProvider { get => _tunnelProvider; set { if (SetProperty(ref _tunnelProvider, value)) _markDirty(); } }
+
+        /// <summary>What the "public address" list offers: the saved value and the name shown.</summary>
+        public System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<string, string>> TunnelProviderOptions { get; } = new[]
+        {
+            new System.Collections.Generic.KeyValuePair<string, string>(PocketMC.Domain.Models.TunnelProviders.Playit, "Playit.gg"),
+            new System.Collections.Generic.KeyValuePair<string, string>(PocketMC.Domain.Models.TunnelProviders.VoxelPort, "VoxelPort"),
+        };
+
         private string? _serverIp;
         public string? ServerIp { get => _serverIp; set { if (SetProperty(ref _serverIp, value)) _markDirty(); } }
 

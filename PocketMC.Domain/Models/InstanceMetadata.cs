@@ -48,6 +48,9 @@ namespace PocketMC.Domain.Models
         public int? GeyserBedrockPort { get; set; } = 19132;
         public int? ServerPort { get; set; }
 
+        /// <summary>Which service gives this instance its public address. See <see cref="TunnelProviders"/>.</summary>
+        public string TunnelProvider { get; set; } = TunnelProviders.Playit;
+
         // Simple Voice Chat tunnel state
         public bool SimpleVoiceChatDetected { get; set; }
         public int? SimpleVoiceChatPort { get; set; }
