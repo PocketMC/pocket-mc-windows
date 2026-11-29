@@ -141,6 +141,19 @@ public sealed class VoxelPortCardViewModelTests
         Assert.Equal(new string?[] { "my-smp", null }, control.Asked);
     }
 
+    [Fact]
+    public async Task TheVoxelPortId_IsShownSoARoleCanBeGivenToIt()
+    {
+        var control = new FakeControl();
+        var card = new VoxelPortCardViewModel(control);
+        Assert.False(card.HasVoxelPortId);
+
+        await card.RefreshAsync();
+
+        Assert.True(card.HasVoxelPortId);
+        Assert.Equal("0123456789ab", card.VoxelPortId);
+    }
+
     private sealed class FakeControl : IVoxelPortControl
     {
         public string? Rank { get; set; }
@@ -190,7 +203,7 @@ public sealed class VoxelPortCardViewModelTests
                 SignedIn = false;
             }
 
-            return Task.FromResult(new VoxelPortAccountStatus(SignedIn, SignedIn, SignedIn ? "Traz" : null));
+            return Task.FromResult(new VoxelPortAccountStatus(SignedIn, SignedIn, SignedIn ? "Traz" : null, "0123456789ab"));
         }
     }
 }

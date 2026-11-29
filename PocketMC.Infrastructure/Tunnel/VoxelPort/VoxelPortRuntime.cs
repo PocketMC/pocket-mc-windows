@@ -17,7 +17,7 @@ public sealed class VoxelPortRuntime
 {
     public const string ExecutableName = "voxelport-tui.exe";
     public const string DownloadUrl = "https://cli.voxelport.in/pocketmc/1/voxelport-tui.exe";
-    public const string ExpectedSha256 = "270a91f993ae9d5cf5302cfa064f74135bb622b8ae42d39750e4c08806e681bd";
+    public const string ExpectedSha256 = "7ddb89124773e0b3dfdf877a644f4b89d1b3d688810ce56dbe0a67141d291ea5";
 
     public delegate Task Download(string url, string destinationPath, string expectedSha256, IProgress<DownloadProgress>? progress, CancellationToken token);
 
@@ -94,7 +94,7 @@ public enum VoxelPortAccountCommand
     SignOut,
 }
 
-public sealed record VoxelPortAccountStatus(bool SignedIn, bool Allowed, string? Name);
+public sealed record VoxelPortAccountStatus(bool SignedIn, bool Allowed, string? Name, string? Id = null);
 
 /// <summary>Asks the VoxelPort program about its account, and signs in or out with it.</summary>
 public sealed class VoxelPortAccount
@@ -140,7 +140,7 @@ public sealed class VoxelPortAccount
                 }
                 else if (e.Event == "account")
                 {
-                    status = new VoxelPortAccountStatus(e.SignedIn, e.Allowed, e.Name);
+                    status = new VoxelPortAccountStatus(e.SignedIn, e.Allowed, e.Name, e.Id);
                 }
                 else if (e.Event == "error")
                 {

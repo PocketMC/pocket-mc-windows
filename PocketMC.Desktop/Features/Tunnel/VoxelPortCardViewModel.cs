@@ -205,6 +205,22 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
         }
     }
 
+    private string? _voxelPortId;
+    /// <summary>What a supporter role is given to on the VoxelPort Discord server.</summary>
+    public string? VoxelPortId
+    {
+        get => _voxelPortId;
+        private set
+        {
+            if (SetProperty(ref _voxelPortId, value))
+            {
+                OnPropertyChanged(nameof(HasVoxelPortId));
+            }
+        }
+    }
+
+    public bool HasVoxelPortId => !string.IsNullOrEmpty(VoxelPortId);
+
     public void Attach()
     {
         if (!_attached)
@@ -345,6 +361,7 @@ public sealed class VoxelPortCardViewModel : ViewModelBase
 
     private void Show(VoxelPortAccountStatus status)
     {
+        VoxelPortId = status.Id;
         string who = status.Name == null ? "your Discord account" : $"Discord: {status.Name}";
         StatusText = status.Allowed ? "Connected" : status.SignedIn ? "Join our Discord" : "Not signed in";
         DetailText = status.Allowed

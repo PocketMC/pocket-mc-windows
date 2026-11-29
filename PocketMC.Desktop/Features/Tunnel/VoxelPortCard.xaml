@@ -24,6 +24,13 @@
                 <TextBox Text="{Binding SignInUrl, Mode=OneWay}" IsReadOnly="True" Margin="0,4,0,0" AutomationProperties.Name="VoxelPort sign-in address"/>
             </StackPanel>
 
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0" Visibility="{Binding HasVoxelPortId, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Your VoxelPort ID" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <TextBox Text="{Binding VoxelPortId, Mode=OneWay}" IsReadOnly="True" MinWidth="150" FontFamily="Consolas" AutomationProperties.Name="Your VoxelPort ID"/>
+                <ui:Button Content="Copy ID" Appearance="Secondary" Margin="8,0,0,0" Tag="{Binding VoxelPortId}" AutomationProperties.Name="Copy your VoxelPort ID" Click="Copy_Click"/>
+                <TextBlock Text="Send this ID to the VoxelPort owner to get a supporter role." VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+
             <WrapPanel Margin="0,12,0,0">
                 <ui:Button Content="{Binding ActionText}" Appearance="Primary" Icon="{ui:SymbolIcon PersonAdd24}" Margin="0,0,8,0"
                            IsEnabled="{Binding IsIdle}" Visibility="{Binding ShowAction, Converter={StaticResource BoolToVis}}"

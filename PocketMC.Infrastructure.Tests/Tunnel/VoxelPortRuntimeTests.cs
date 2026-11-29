@@ -94,7 +94,7 @@ public class VoxelPortRuntimeTests
         var urls = new List<string>();
         var account = new VoxelPortAccount(Fake(folder.Path, """
             Write-Output '{"event":"sign_in","url":"https://accounts.voxelport.in/x"}'
-            Write-Output ('{"event":"account","signed_in":true,"allowed":true,"name":"' + $args[-1] + '"}')
+            Write-Output ('{"event":"account","signed_in":true,"allowed":true,"name":"' + $args[-1] + '","id":"0123456789ab"}')
             """));
 
         VoxelPortAccountStatus status = await account.RunAsync(folder.Path, VoxelPortAccountCommand.SignIn, urls.Add);
@@ -103,6 +103,7 @@ public class VoxelPortRuntimeTests
         Assert.True(status.SignedIn);
         Assert.True(status.Allowed);
         Assert.Equal("sign-in", status.Name);
+        Assert.Equal("0123456789ab", status.Id);
     }
 
     [Fact]

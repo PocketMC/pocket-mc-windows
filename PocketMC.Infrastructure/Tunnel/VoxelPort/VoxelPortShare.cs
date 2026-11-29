@@ -26,7 +26,8 @@ public sealed record VoxelPortEvent(
     string? Name = null,
     string? Rank = null,
     string? VoiceAddress = null,
-    IReadOnlyList<string>? Args = null)
+    IReadOnlyList<string>? Args = null,
+    string? Id = null)
 {
     /// <summary>Returns null for anything that is not an event line.</summary>
     public static VoxelPortEvent? Parse(string line)
@@ -53,7 +54,7 @@ public sealed record VoxelPortEvent(
 
             return new VoxelPortEvent(name, Text(root, "state"), Text(root, "url"), Text(root, "address"), bedrockHost, bedrockPort, Text(root, "message"),
                 Flag(root, "signed_in"), Flag(root, "allowed"), Text(root, "name"),
-                Text(root, "rank"), VoiceOf(root), ArgsOf(root));
+                Text(root, "rank"), VoiceOf(root), ArgsOf(root), Text(root, "id"));
         }
         catch (JsonException)
         {
