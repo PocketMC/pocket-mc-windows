@@ -17,7 +17,7 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         private async void PlayitStatusPage_Loaded(object sender, System.Windows.RoutedEventArgs e)
         {
-            if (_viewModel.Monitors.Count == 0)
+            if (_viewModel.Monitors.Count == 0 || _viewModel.VoxelPortMonitors.Count == 0)
             {
                 await _viewModel.LoadStatusAsync();
             }

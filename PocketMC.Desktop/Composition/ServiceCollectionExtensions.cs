@@ -158,6 +158,11 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
             services.AddTransient<JavaSetupPage>();
             services.AddTransient<TunnelPage>();
             services.AddTransient<PlayitStatusPage>();
+            services.AddSingleton(_ =>
+            {
+                var client = new System.Net.Http.HttpClient();
+                return new VoxelPortStatusService((url, token) => client.GetStringAsync(url, token));
+            });
             services.AddTransient<PlayitStatusViewModel>();
             services.AddTransient<PortsMapPage>();
             services.AddTransient<AboutPage>();

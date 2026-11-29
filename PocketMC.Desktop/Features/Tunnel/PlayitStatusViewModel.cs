@@ -9,6 +9,7 @@ using PocketMC.Application.Interfaces.Tunnels;
 using PocketMC.Desktop.Core.Interfaces;
 using PocketMC.Desktop.Core.Mvvm;
 using PocketMC.Domain.Models.Tunnel;
+using PocketMC.Infrastructure.Tunnel.VoxelPort;
 
 namespace PocketMC.Desktop.Features.Tunnel
 {
@@ -18,6 +19,8 @@ namespace PocketMC.Desktop.Features.Tunnel
         private readonly IAppNavigationService _navigationService;
 
         public ObservableCollection<PlayitStatusMonitorViewModel> Monitors { get; } = new();
+        public ObservableCollection<PlayitStatusMonitorViewModel> VoxelPortMonitors { get; } = new();
+        private readonly VoxelPortStatusService? _voxelPort;
 
         private bool _isLoading;
         public bool IsLoading
@@ -36,8 +39,9 @@ namespace PocketMC.Desktop.Features.Tunnel
         public ICommand RefreshCommand { get; }
         public ICommand GoBackCommand { get; }
 
-        public PlayitStatusViewModel(IPlayitStatusService playitStatusService, IAppNavigationService navigationService)
+        public PlayitStatusViewModel(IPlayitStatusService playitStatusService, IAppNavigationService navigationService, VoxelPortStatusService? voxelPort = null)
         {
+            _voxelPort = voxelPort;
             _playitStatusService = playitStatusService;
             _navigationService = navigationService;
             RefreshCommand = new AsyncRelayCommand(async (o) => await LoadStatusAsync());
@@ -51,6 +55,25 @@ namespace PocketMC.Desktop.Features.Tunnel
 
             try
             {
+                // VoxelPort first, so it still shows when Playit's status cannot be fetched.
+                if (_voxelPort != null)
+                {
+                    var relays = await _voxelPort.GetRelaysAsync(CancellationToken.None);
+                    System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                    {
+                        VoxelPortMonitors.Clear();
+                        foreach (VoxelPortRelayStatus relay in relays)
+                        {
+                            VoxelPortMonitors.Add(new PlayitStatusMonitorViewModel(new PlayitStatusMonitor
+                            {
+                                Name = relay.Name,
+                                StatusClass = relay.Online ? "success" : "danger",
+                                StatusText = relay.Online ? $"{relay.Milliseconds} ms" : "Unreachable",
+                            }));
+                        }
+                    });
+                }
+
                 var statusData = await _playitStatusService.GetNetworkStatusAsync(CancellationToken.None);
                 
                 System.Windows.Application.Current.Dispatcher.Invoke(() =>
