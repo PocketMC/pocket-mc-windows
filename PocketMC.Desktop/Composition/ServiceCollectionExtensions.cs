@@ -1,3 +1,4 @@
+using PocketMC.Infrastructure.Tunnel.VoxelPort;
 using PocketMC.Infrastructure.Configuration;
 using PocketMC.Desktop.Features.Instances.ImportExport;
 using PocketMC.Desktop.Features.Settings;
@@ -127,7 +128,17 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
             services.AddSingleton<ShellStartupCoordinator>();
             services.AddSingleton<ShellViewModel>();
             services.AddSingleton<TrayIconViewModel>();
+            services.AddSingleton(provider => new VoxelPortRuntime((url, destination, sha256, progress, token) =>
+                provider.GetRequiredService<DownloaderService>().DownloadFileAsync(url, destination, sha256, "SHA256", progress, token)));
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                return new VoxelPortAccount(VoxelPortAccount.Installed(() => state.GetRequiredAppRootPath()));
+            });
             services.AddSingleton<VoxelPortTunnelCoordinator>();
+            services.AddSingleton<IVoxelPortControl, VoxelPortControl>();
+            services.AddTransient<VoxelPortCardViewModel>();
+            services.AddTransient<VoxelPortCard>();
             services.AddSingleton<IVoxelPortSharing>(provider => provider.GetRequiredService<VoxelPortTunnelCoordinator>());
             services.AddSingleton<InstanceTunnelOrchestrator>();
             services.AddSingleton<IPlayitDialogService, PlayitDialogService>();

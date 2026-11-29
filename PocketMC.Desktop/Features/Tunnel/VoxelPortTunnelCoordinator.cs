@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using PocketMC.Application.Interfaces;
 using PocketMC.Application.Interfaces.Instances;
@@ -24,13 +25,11 @@ public interface IVoxelPortSharing
 }
 
 /// <summary>
-/// Runs one VoxelPort tunnel per running instance, from <c>tunnel\voxelport-tui.exe</c> under the app folder.
+/// Runs one VoxelPort tunnel per running instance, downloading the program first if it is not there.
 /// A tunnel ends when its server stops; the same instance gets the same address next time.
 /// </summary>
 public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
 {
-    public const string ExecutableName = "voxelport-tui.exe";
-
     private sealed class Session
     {
         public required InstanceCardViewModel Vm { get; set; }
@@ -40,6 +39,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
     }
 
     private readonly ApplicationState _applicationState;
+    private readonly VoxelPortRuntime _runtime;
     private readonly IServerLifecycleService _lifecycle;
     private readonly JobObject _jobObject;
     private readonly IDialogService _dialogService;
@@ -50,6 +50,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
 
     public VoxelPortTunnelCoordinator(
         ApplicationState applicationState,
+        VoxelPortRuntime runtime,
         IServerLifecycleService lifecycle,
         JobObject jobObject,
         IDialogService dialogService,
@@ -57,6 +58,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         ILogger<VoxelPortTunnelCoordinator> logger)
     {
         _applicationState = applicationState;
+        _runtime = runtime;
         _lifecycle = lifecycle;
         _jobObject = jobObject;
         _dialogService = dialogService;
@@ -86,53 +88,87 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
             _sessions[vm.Id] = session;
         }
 
-        string folder = Path.Combine(_applicationState.GetRequiredAppRootPath(), "tunnel");
-        string executable = Path.Combine(folder, ExecutableName);
-        IReadOnlyList<string>? arguments = VoxelPortArguments.Build(Path.Combine(folder, "voxelport"), vm.Id, requests);
-        if (arguments == null || !File.Exists(executable))
+        _ = StartAsync(session, requests);
+    }
+
+    private async Task StartAsync(Session session, IReadOnlyList<PortCheckRequest> requests)
+    {
+        Guid id = session.Vm.Id;
+        try
         {
-            Forget(vm.Id, session);
-            if (arguments != null)
+            string root = _applicationState.GetRequiredAppRootPath();
+            IReadOnlyList<string>? arguments = VoxelPortArguments.Build(VoxelPortRuntime.DataIn(root), id, requests);
+            if (arguments == null)
             {
-                Warn($"VoxelPort is not installed. Put {ExecutableName} in:\n{folder}");
+                Forget(id, session);
+                return;
             }
 
-            return;
-        }
+            _dispatcher.Invoke(() => session.Vm.SetTunnelResolving(true));
+            await _runtime.EnsureInstalledAsync(root);
 
-        var startInfo = new ProcessStartInfo(executable);
-        foreach (string argument in arguments)
-        {
-            startInfo.ArgumentList.Add(argument);
-        }
+            var startInfo = new ProcessStartInfo(VoxelPortRuntime.ExecutableIn(root));
+            foreach (string argument in arguments)
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
 
-        var share = new VoxelPortShare(startInfo, e => OnEvent(session, e), () => OnExit(vm.Id, session));
-        session.Share = share;
-        try
-        {
-            share.Start();
+            var share = new VoxelPortShare(startInfo, e => OnEvent(session, e), () => OnExit(id, session));
+            lock (_lock)
+            {
+                // The server may have stopped while the program was downloading.
+                if (!_sessions.TryGetValue(id, out Session? current) || current != session)
+                {
+                    share.Dispose();
+                    return;
+                }
+
+                session.Share = share;
+                share.Start();
+            }
+
+            try
+            {
+                _jobObject.AddProcess(share.Handle);
+            }
+            catch (Exception ex)
+            {
+                // The program also stops when its input closes, so this only matters if PocketMC is killed.
+                _logger.LogWarning(ex, "Failed to assign VoxelPort to the job object.");
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Could not start VoxelPort for {InstanceName}.", vm.Name);
-            Forget(vm.Id, session);
-            share.Dispose();
-            Warn($"VoxelPort could not be started.\n\n{ex.Message}");
-            return;
+            _logger.LogWarning(ex, "Could not start VoxelPort for {InstanceName}.", session.Vm.Name);
+            if (Forget(id, session))
+            {
+                session.Share?.Dispose();
+                Clear(session.Vm);
+                Warn($"VoxelPort could not be started.\n\n{ex.Message}");
+            }
         }
-
-        try
-        {
-            _jobObject.AddProcess(share.Handle);
-        }
-        catch (Exception ex)
-        {
-            // The program also stops when its input closes, so this only matters if PocketMC is killed.
-            _logger.LogWarning(ex, "Failed to assign VoxelPort to the job object.");
-        }
-
-        _dispatcher.Invoke(() => session.Vm.SetTunnelResolving(true));
     }
+
+    public IReadOnlyList<VoxelPortTunnelInfo> Tunnels
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _sessions.Values
+                    .Where(s => s.Online?.Address != null)
+                    .Select(s => new VoxelPortTunnelInfo(
+                        s.Vm.Name,
+                        s.Online!.Address!,
+                        s.Online.BedrockHost != null ? $"{s.Online.BedrockHost}:{s.Online.BedrockPort}" : null))
+                    .ToArray();
+            }
+        }
+    }
+
+    public event Action? TunnelsChanged;
+
+    private void NotifyTunnels() => _dispatcher.Invoke(() => TunnelsChanged?.Invoke());
 
     private void OnEvent(Session session, VoxelPortEvent e)
     {
@@ -145,6 +181,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
             case "online":
                 session.Online = e;
                 Show(session);
+                NotifyTunnels();
                 break;
             case "error":
                 session.LastError = e.Message;
@@ -219,6 +256,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         }
 
         Clear(session.Vm);
+        NotifyTunnels();
         session.Share?.Dispose();
         if (session.LastError != null)
         {
@@ -243,6 +281,7 @@ public sealed class VoxelPortTunnelCoordinator : IVoxelPortSharing, IDisposable
         }
 
         Clear(session.Vm);
+        NotifyTunnels();
         if (session.Share is VoxelPortShare share)
         {
             _ = share.StopAsync().ContinueWith(_ => share.Dispose());

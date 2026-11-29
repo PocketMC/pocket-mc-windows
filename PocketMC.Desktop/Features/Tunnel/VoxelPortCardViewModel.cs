@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using PocketMC.Application.Services.Shell;
+using PocketMC.Desktop.Core.Mvvm;
+using PocketMC.Domain.Models;
+using PocketMC.Infrastructure.Configuration;
+using PocketMC.Infrastructure.Tunnel.VoxelPort;
+
+namespace PocketMC.Desktop.Features.Tunnel;
+
+public sealed record VoxelPortTunnelInfo(string ServerName, string Address, string? BedrockAddress);
+
+/// <summary>What the VoxelPort card needs from the rest of the app.</summary>
+public interface IVoxelPortControl
+{
+    bool IsInstalled { get; }
+    Task InstallAsync(IProgress<DownloadProgress>? progress, CancellationToken token);
+    Task<VoxelPortAccountStatus> AccountAsync(VoxelPortAccountCommand command, Action<string>? onSignInUrl, CancellationToken token);
+    IReadOnlyList<VoxelPortTunnelInfo> Tunnels { get; }
+    event Action? TunnelsChanged;
+    bool UseForNewServers { get; set; }
+}
+
+public sealed class VoxelPortControl : IVoxelPortControl
+{
+    private readonly ApplicationState _applicationState;
+    private readonly SettingsManager _settingsManager;
+    private readonly VoxelPortRuntime _runtime;
+    private readonly VoxelPortAccount _account;
+    private readonly VoxelPortTunnelCoordinator _coordinator;
+
+    public VoxelPortControl(
+        ApplicationState applicationState,
+        SettingsManager settingsManager,
+        VoxelPortRuntime runtime,
+        VoxelPortAccount account,
+        VoxelPortTunnelCoordinator coordinator)
+    {
+        _applicationState = applicationState;
+        _settingsManager = settingsManager;
+        _runtime = runtime;
+        _account = account;
+        _coordinator = coordinator;
+    }
+
+    public bool IsInstalled => _applicationState.IsConfigured && _runtime.IsInstalled(_applicationState.GetRequiredAppRootPath());
+
+    public Task InstallAsync(IProgress<DownloadProgress>? progress, CancellationToken token) =>
+        _runtime.EnsureInstalledAsync(_applicationState.GetRequiredAppRootPath(), progress, token);
+
+    public Task<VoxelPortAccountStatus> AccountAsync(VoxelPortAccountCommand command, Action<string>? onSignInUrl, CancellationToken token) =>
+        _account.RunAsync(VoxelPortRuntime.DataIn(_applicationState.GetRequiredAppRootPath()), command, onSignInUrl, token);
+
+    public IReadOnlyList<VoxelPortTunnelInfo> Tunnels => _coordinator.Tunnels;
+
+    public event Action? TunnelsChanged
+    {
+        add => _coordinator.TunnelsChanged += value;
+        remove => _coordinator.TunnelsChanged -= value;
+    }
+
+    public bool UseForNewServers
+    {
+        get => _applicationState.Settings.NewServerTunnelProvider == TunnelProviders.VoxelPort;
+        set
+        {
+            string provider = value ? TunnelProviders.VoxelPort : TunnelProviders.Playit;
+            AppSettings settings = _settingsManager.Load();
+            settings.NewServerTunnelProvider = provider;
+            _settingsManager.Save(settings);
+            _applicationState.Settings.NewServerTunnelProvider = provider;
+        }
+    }
+}
+
+/// <summary>The VoxelPort card on the Tunnel page: download, Discord sign-in, and the tunnels that are running.</summary>
+public sealed class VoxelPortCardViewModel : ViewModelBase
+{
+    private readonly IVoxelPortControl _control;
+    private CancellationTokenSource? _cancel;
+    private bool _attached;
+
+    public VoxelPortCardViewModel(IVoxelPortControl control) => _control = control;
+
+    private string _statusText = "Checking...";
+    public string StatusText { get => _statusText; private set => SetProperty(ref _statusText, value); }
+
+    private string _detailText = string.Empty;
+    public string DetailText { get => _detailText; private set => SetProperty(ref _detailText, value); }
+
+    private string _actionText = "Sign in with Discord";
+    public string ActionText { get => _actionText; private set => SetProperty(ref _actionText, value); }
+
+    private bool _showAction;
+    public bool ShowAction { get => _showAction; private set => SetProperty(ref _showAction, value); }
+
+    private bool _showSignOut;
+    public bool ShowSignOut { get => _showSignOut; private set => SetProperty(ref _showSignOut, value); }
+
+    private bool _isBusy;
+    public bool IsBusy
+    {
+        get => _isBusy;
+        private set
+        {
+            if (SetProperty(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(IsIdle));
+            }
+        }
+    }
+
+    public bool IsIdle => !IsBusy;
+
+    private string? _signInUrl;
+    public string? SignInUrl
+    {
+        get => _signInUrl;
+        private set
+        {
+            if (SetProperty(ref _signInUrl, value))
+            {
+                OnPropertyChanged(nameof(HasSignInUrl));
+            }
+        }
+    }
+
+    public bool HasSignInUrl => !string.IsNullOrEmpty(SignInUrl);
+
+    private IReadOnlyList<VoxelPortTunnelInfo> _tunnels = Array.Empty<VoxelPortTunnelInfo>();
+    public IReadOnlyList<VoxelPortTunnelInfo> Tunnels
+    {
+        get => _tunnels;
+        private set
+        {
+            if (SetProperty(ref _tunnels, value))
+            {
+                OnPropertyChanged(nameof(HasTunnels));
+            }
+        }
+    }
+
+    public bool HasTunnels => Tunnels.Count > 0;
+
+    public bool UseForNewServers
+    {
+        get => _control.UseForNewServers;
+        set
+        {
+            try
+            {
+                _control.UseForNewServers = value;
+            }
+            catch (Exception ex)
+            {
+                DetailText = ex.Message;
+            }
+
+            OnPropertyChanged(nameof(UseForNewServers));
+        }
+    }
+
+    public void Attach()
+    {
+        if (!_attached)
+        {
+            _control.TunnelsChanged += ShowTunnels;
+            _attached = true;
+        }
+
+        ShowTunnels();
+        OnPropertyChanged(nameof(UseForNewServers));
+    }
+
+    public void Detach()
+    {
+        _control.TunnelsChanged -= ShowTunnels;
+        _attached = false;
+    }
+
+    private void ShowTunnels() => Tunnels = _control.Tunnels;
+
+    public Task RefreshAsync() => Do(async token =>
+    {
+        if (!_control.IsInstalled)
+        {
+            ShowNotInstalled();
+            return;
+        }
+
+        Show(await _control.AccountAsync(VoxelPortAccountCommand.Status, null, token));
+    });
+
+    /// <summary>The card's main button: download first, then sign in.</summary>
+    public Task RunActionAsync() => Do(async token =>
+    {
+        if (!_control.IsInstalled)
+        {
+            StatusText = "Downloading...";
+            var progress = new Progress<DownloadProgress>(p => DetailText = $"{p.Percentage:0}% downloaded");
+            await _control.InstallAsync(progress, token);
+            Show(await _control.AccountAsync(VoxelPortAccountCommand.Status, null, token));
+            return;
+        }
+
+        StatusText = "Waiting for Discord";
+        DetailText = "Continue with Discord in your browser.";
+        Show(await _control.AccountAsync(VoxelPortAccountCommand.SignIn, url => SignInUrl = url, token));
+    });
+
+    public Task SignOutAsync() => Do(async token => Show(await _control.AccountAsync(VoxelPortAccountCommand.SignOut, null, token)));
+
+    public void Cancel() => _cancel?.Cancel();
+
+    private async Task Do(Func<CancellationToken, Task> work)
+    {
+        if (IsBusy)
+        {
+            return;
+        }
+
+        IsBusy = true;
+        using var cancel = new CancellationTokenSource();
+        _cancel = cancel;
+        try
+        {
+            await work(cancel.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "Not signed in";
+            DetailText = "Cancelled.";
+            ShowAction = true;
+        }
+        catch (Exception ex)
+        {
+            StatusText = "Could not check";
+            DetailText = ex.Message;
+            ShowAction = true;
+        }
+        finally
+        {
+            _cancel = null;
+            SignInUrl = null;
+            IsBusy = false;
+        }
+    }
+
+    private void ShowNotInstalled()
+    {
+        StatusText = "Not installed";
+        DetailText = "VoxelPort is a small program PocketMC downloads once, about 4 MB.";
+        ActionText = "Download VoxelPort";
+        ShowAction = true;
+        ShowSignOut = false;
+    }
+
+    private void Show(VoxelPortAccountStatus status)
+    {
+        string who = status.Name == null ? "your Discord account" : $"Discord: {status.Name}";
+        StatusText = status.Allowed ? "Connected" : status.SignedIn ? "Join our Discord" : "Not signed in";
+        DetailText = status.Allowed
+            ? $"Signed in with {who}. Servers set to VoxelPort get a public address when they start."
+            : status.SignedIn
+                ? "You are signed in. Join the VoxelPort Discord server, then press Refresh."
+                : "Sign in with Discord once to give your servers a public address.";
+        ActionText = "Sign in with Discord";
+        ShowAction = !status.Allowed;
+        ShowSignOut = status.SignedIn;
+    }
+}

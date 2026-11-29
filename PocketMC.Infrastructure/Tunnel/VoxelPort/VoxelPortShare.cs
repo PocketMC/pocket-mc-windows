@@ -20,7 +20,10 @@ public sealed record VoxelPortEvent(
     string? Address = null,
     string? BedrockHost = null,
     int? BedrockPort = null,
-    string? Message = null)
+    string? Message = null,
+    bool SignedIn = false,
+    bool Allowed = false,
+    string? Name = null)
 {
     /// <summary>Returns null for anything that is not an event line.</summary>
     public static VoxelPortEvent? Parse(string line)
@@ -45,13 +48,17 @@ public sealed record VoxelPortEvent(
                 }
             }
 
-            return new VoxelPortEvent(name, Text(root, "state"), Text(root, "url"), Text(root, "address"), bedrockHost, bedrockPort, Text(root, "message"));
+            return new VoxelPortEvent(name, Text(root, "state"), Text(root, "url"), Text(root, "address"), bedrockHost, bedrockPort, Text(root, "message"),
+                Flag(root, "signed_in"), Flag(root, "allowed"), Text(root, "name"));
         }
         catch (JsonException)
         {
             return null;
         }
     }
+
+    private static bool Flag(JsonElement element, string property) =>
+        element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.True;
 
     private static string? Text(JsonElement element, string property) =>
         element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

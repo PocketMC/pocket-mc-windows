@@ -72,7 +72,8 @@ public sealed class InstanceManager
             ServerType = serverType,
             MinecraftVersion = minecraftVersion,
             LoaderVersion = loaderVersion,
-            CreatedAt = DateTime.UtcNow
+            CreatedAt = DateTime.UtcNow,
+            TunnelProvider = _applicationState.Settings.NewServerTunnelProvider
         };
 
         SaveMetadata(metadata, newInstancePath);
