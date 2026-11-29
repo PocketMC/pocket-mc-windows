@@ -416,6 +416,30 @@
                                                 </StackPanel>
                                             </Grid>
 
+                                            <!-- Public address provider -->
+                                            <TextBlock Text="Public Address" Style="{StaticResource SettingsHeader}" Margin="0,16,0,4"/>
+                                            <TextBlock Text="The service that lets friends join without port forwarding. VoxelPort asks you to sign in with Discord once. Takes effect the next time the server starts."
+                                                       FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                            <ComboBox ItemsSource="{Binding General.TunnelProviderOptions}"
+                                                      SelectedValue="{Binding General.TunnelProvider, Mode=TwoWay}"
+                                                      SelectedValuePath="Key" DisplayMemberPath="Value"
+                                                      AutomationProperties.Name="Public address provider"
+                                                      Width="220" HorizontalAlignment="Left"/>
+
+                                            <StackPanel Visibility="{Binding General.UsesVoxelPort, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="Server Region" Style="{StaticResource SettingsHeader}" Margin="0,12,0,4"/>
+                                                <TextBlock Text="Pick the region closest to your players. Changing it changes the server's address."
+                                                           FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                                <ComboBox ItemsSource="{Binding General.VoxelPortRegionOptions}"
+                                                          SelectedValue="{Binding General.VoxelPortRegion, Mode=TwoWay}"
+                                                          SelectedValuePath="Key" DisplayMemberPath="Value"
+                                                          AutomationProperties.Name="VoxelPort server region"
+                                                          Width="220" HorizontalAlignment="Left"/>
+                                                <CheckBox Content="Use my VoxelPort perks on this server" IsChecked="{Binding General.VoxelPortPrimary}" Margin="0,12,0,4"/>
+                                                <TextBlock Text="Custom address and voice chat for Supporters. One server at a time: turning it on here turns it off elsewhere."
+                                                           FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                            </StackPanel>
+
 
 
                                         </StackPanel>

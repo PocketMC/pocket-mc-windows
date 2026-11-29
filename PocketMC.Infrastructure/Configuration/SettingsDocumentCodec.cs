@@ -32,6 +32,7 @@ internal static class SettingsDocumentCodec
                 nameof(AppSettings.StartMinimizedToTray), nameof(AppSettings.MinimizeToTrayOnClose),
                 nameof(AppSettings.KeepComputerAwakeWhileServersRunning), nameof(AppSettings.PlayitConfigDirectory),
                 nameof(AppSettings.PlayitVersion), nameof(AppSettings.ExternalBackupDirectory),
+                nameof(AppSettings.NewServerTunnelProvider), nameof(AppSettings.NewServerVoxelPortRegion), nameof(AppSettings.VoxelPortAutoUpdate),
                 nameof(AppSettings.ConsoleBufferSize), nameof(AppSettings.LastSeenChangelogVersion)
             ],
             ["appearance"] =

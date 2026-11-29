@@ -90,6 +90,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             _dialogService = dialogService;
             _serviceProvider = serviceProvider;
             _logger = logger;
+            VoxelPortHost.Content = serviceProvider.GetService(typeof(VoxelPortCard));
 
             TunnelList.ItemsSource = _currentTunnels;
             ScrollViewerHelper.EnableMouseWheelScrolling(this, TunnelScrollViewer);

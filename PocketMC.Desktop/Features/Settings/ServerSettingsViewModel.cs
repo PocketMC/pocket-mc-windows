@@ -227,6 +227,9 @@ namespace PocketMC.Desktop.Features.Settings
             General.ServerIp = cfg.ServerIp;
             General.GeyserBedrockPort = Metadata.GeyserBedrockPort?.ToString() ?? "19132";
             General.AutoStartWithApp = Metadata.AutoStartWithApp;
+            General.TunnelProvider = Metadata.TunnelProvider;
+            General.VoxelPortRegion = Metadata.VoxelPortRegion;
+            General.VoxelPortPrimary = Metadata.VoxelPortPrimary;
             Addons.AutoUpdateAddons = Metadata.AutoUpdateAddons;
             General.LoadIcon();
             Bedrock.ServerPortV6 = cfg.ServerPortV6;
@@ -321,6 +324,14 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task ResolveTunnelAddressAsync(PlayitApiClient client)
         {
+            if (Metadata.TunnelProvider == TunnelProviders.VoxelPort)
+            {
+                // Looking this up must not create Playit tunnels the instance does not use.
+                PlayitAddress = "This server uses VoxelPort. Its address shows on the dashboard while it runs.";
+                if (HasGeyser) PlayitBedrockAddress = PlayitAddress;
+                return;
+            }
+
             if (!int.TryParse(General.ServerPort, out int port))
             {
                 PlayitAddress = "⚠ Invalid port number.";
@@ -566,6 +577,22 @@ namespace PocketMC.Desktop.Features.Settings
             Metadata.Name = General.InstanceName;
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;
+            Metadata.TunnelProvider = General.TunnelProvider;
+            Metadata.VoxelPortRegion = General.VoxelPortRegion;
+            Metadata.VoxelPortPrimary = General.VoxelPortPrimary;
+            if (Metadata.VoxelPortPrimary)
+            {
+                // The relay allows one connection per identity, so only one server can use the account's.
+                foreach (InstanceMetadata other in _registry.GetAll().Where(m => m.Id != Metadata.Id && m.VoxelPortPrimary).ToList())
+                {
+                    other.VoxelPortPrimary = false;
+                    if (_registry.GetPath(other.Id) is string folder)
+                    {
+                        _instanceManager.SaveMetadata(other, folder);
+                    }
+                }
+            }
+
             Metadata.AutoUpdateAddons = Addons.AutoUpdateAddons;
             Metadata.CustomBackupDirectory = Backups.CustomBackupDirectory;
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;

@@ -1,0 +1,112 @@
+<UserControl x:Class="PocketMC.Desktop.Features.Tunnel.VoxelPortCard"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
+
+    <Border Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+            BorderThickness="1"
+            CornerRadius="12"
+            Padding="20"
+            Margin="0,0,0,20">
+        <StackPanel>
+            <TextBlock Text="VoxelPort Status" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" Margin="0,0,0,4"/>
+            <TextBlock Text="{Binding StatusText}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontSize="26" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding DetailText}" Margin="0,6,0,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+            <ProgressBar IsIndeterminate="True" Height="4" Margin="0,10,0,0" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
+
+            <StackPanel Margin="0,10,0,0" Visibility="{Binding HasSignInUrl, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Browser did not open? Copy this address into it:" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12"/>
+                <TextBox Text="{Binding SignInUrl, Mode=OneWay}" IsReadOnly="True" Margin="0,4,0,0" AutomationProperties.Name="VoxelPort sign-in address"/>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0" Visibility="{Binding HasVoxelPortId, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Your VoxelPort ID" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                <TextBox Text="{Binding VoxelPortId, Mode=OneWay}" IsReadOnly="True" MinWidth="150" FontFamily="Consolas" AutomationProperties.Name="Your VoxelPort ID"/>
+                <ui:Button Content="Copy ID" Appearance="Secondary" Margin="8,0,0,0" Tag="{Binding VoxelPortId}" AutomationProperties.Name="Copy your VoxelPort ID" Click="Copy_Click"/>
+                <TextBlock Text="Send this ID to the VoxelPort owner to get a supporter role." VerticalAlignment="Center" Margin="12,0,0,0" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </StackPanel>
+
+            <WrapPanel Margin="0,12,0,0">
+                <ui:Button Content="{Binding ActionText}" Appearance="Primary" Icon="{ui:SymbolIcon PersonAdd24}" Margin="0,0,8,0"
+                           IsEnabled="{Binding IsIdle}" Visibility="{Binding ShowAction, Converter={StaticResource BoolToVis}}"
+                           AutomationProperties.Name="Download VoxelPort or sign in" Click="Action_Click"/>
+                <ui:Button Content="Cancel" Appearance="Secondary" Margin="0,0,8,0"
+                           Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"
+                           AutomationProperties.Name="Cancel VoxelPort sign-in" Click="Cancel_Click"/>
+                <ui:Button Content="Sign Out" Appearance="Secondary" Icon="{ui:SymbolIcon SignOut24}" Margin="0,0,8,0"
+                           IsEnabled="{Binding IsIdle}" Visibility="{Binding ShowSignOut, Converter={StaticResource BoolToVis}}"
+                           AutomationProperties.Name="Sign out of VoxelPort" Click="SignOut_Click"/>
+                <ui:Button Content="Refresh" Appearance="Secondary" Icon="{ui:SymbolIcon ArrowSync24}" Margin="0,0,8,0"
+                           IsEnabled="{Binding IsIdle}" AutomationProperties.Name="Refresh VoxelPort status" Click="Refresh_Click"/>
+                <ui:Button Content="Join Discord" Appearance="Secondary" Icon="{ui:SymbolIcon Open24}"
+                           AutomationProperties.Name="Join the VoxelPort Discord server" Click="Discord_Click"/>
+            </WrapPanel>
+
+            <CheckBox Content="Use VoxelPort for new servers" IsChecked="{Binding UseForNewServers}" Margin="0,14,0,0"/>
+
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <TextBlock Text="Region for new servers" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <ComboBox ItemsSource="{Binding Regions}" SelectedValue="{Binding NewServerRegion, Mode=TwoWay}"
+                          SelectedValuePath="Key" DisplayMemberPath="Value" Width="200"
+                          AutomationProperties.Name="VoxelPort region for new servers"/>
+            </StackPanel>
+
+            <WrapPanel Margin="0,10,0,0">
+                <CheckBox Content="Update the VoxelPort agent automatically" IsChecked="{Binding AutoUpdate}" Margin="0,0,12,0"/>
+                <TextBlock Text="{Binding VersionText}" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            </WrapPanel>
+
+            <TextBlock Text="{Binding PerksText}" Margin="0,14,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+            <StackPanel Margin="0,8,0,0" Visibility="{Binding CanChangeAddress, Converter={StaticResource BoolToVis}}">
+                <WrapPanel>
+                    <TextBlock Text="Custom address" VerticalAlignment="Center" Margin="0,0,10,0" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                    <TextBox Text="{Binding AddressName, UpdateSourceTrigger=PropertyChanged}" Width="160" AutomationProperties.Name="Custom address name"/>
+                    <TextBlock Text=".voxelport.in" VerticalAlignment="Center" Margin="4,0,10,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                    <ui:Button Content="Claim" Appearance="Secondary" Margin="0,0,8,0" AutomationProperties.Name="Claim the custom address" Click="Claim_Click"/>
+                    <ui:Button Content="Remove" Appearance="Secondary" AutomationProperties.Name="Remove the custom address" Click="Release_Click"/>
+                </WrapPanel>
+            </StackPanel>
+            <TextBlock Text="{Binding AddressMessage}" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+
+            <ContentControl x:Name="CustomTunnelsHost" IsTabStop="False"/>
+
+            <StackPanel Margin="0,14,0,0" Visibility="{Binding HasTunnels, Converter={StaticResource BoolToVis}}">
+                <TextBlock Text="Running now" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12" Margin="0,0,0,6"/>
+                <ItemsControl ItemsSource="{Binding Tunnels}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="{Binding ServerName}" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                    <TextBlock Text="{Binding Address}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12"/>
+                                    <TextBlock Text="{Binding BedrockAddress, StringFormat=Bedrock: {0}}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" FontSize="12">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding BedrockAddress}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <ui:Button Grid.Column="1" Content="Copy" Appearance="Secondary" VerticalAlignment="Center"
+                                           Tag="{Binding Address}" AutomationProperties.Name="Copy VoxelPort address" Click="Copy_Click"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

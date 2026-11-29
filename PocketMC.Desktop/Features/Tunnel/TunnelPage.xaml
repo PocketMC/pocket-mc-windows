@@ -14,6 +14,7 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <Grid Grid.Row="0" Margin="0,0,0,16">
@@ -23,7 +24,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0">
                 <ui:TextBlock FontTypography="Title" Text="Tunnel" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,4"/>
-                <TextBlock Text="Manage the Playit.gg agent, download the tunnel binary, and retry connections without leaving PocketMC."
+                <TextBlock Text="Give your servers a public address with VoxelPort or the Playit.gg agent, without leaving PocketMC."
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                            TextWrapping="Wrap"
                            FontSize="13"/>
@@ -51,7 +52,9 @@
             </StackPanel>
         </Grid>
 
-        <Border Grid.Row="1"
+        <ContentControl x:Name="VoxelPortHost" Grid.Row="1" IsTabStop="False"/>
+
+        <Border Grid.Row="2"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"
@@ -75,7 +78,7 @@
 
                     <StackPanel Grid.Row="0" Margin="0,0,0,12">
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                            <TextBlock Text="Agent Status"
+                            <TextBlock Text="Playit Agent Status"
                                        Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                        FontSize="12"/>
                             <ui:SymbolIcon x:Name="AgentPathInfoIcon"
@@ -217,7 +220,7 @@
         </Border>
 
         <!-- Active Tunnels Section -->
-        <Border Grid.Row="2"
+        <Border Grid.Row="3"
                 Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                 BorderThickness="1"

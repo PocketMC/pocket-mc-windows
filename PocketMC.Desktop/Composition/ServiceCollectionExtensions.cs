@@ -1,3 +1,5 @@
+using System.Linq;
+using PocketMC.Infrastructure.Tunnel.VoxelPort;
 using PocketMC.Infrastructure.Configuration;
 using PocketMC.Desktop.Features.Instances.ImportExport;
 using PocketMC.Desktop.Features.Settings;
@@ -127,6 +129,101 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
             services.AddSingleton<ShellStartupCoordinator>();
             services.AddSingleton<ShellViewModel>();
             services.AddSingleton<TrayIconViewModel>();
+            services.AddSingleton(provider =>
+            {
+                var client = new System.Net.Http.HttpClient { Timeout = System.TimeSpan.FromSeconds(30) };
+                return new VoxelPortRuntime(
+                    (url, destination, sha256, progress, token) =>
+                        provider.GetRequiredService<DownloaderService>().DownloadFileAsync(url, destination, sha256, "SHA256", progress, token),
+                    (url, token) => client.GetByteArrayAsync(url, token));
+            });
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                return new VoxelPortAccount(VoxelPortAccount.Installed(() => state.GetRequiredAppRootPath()));
+            });
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                var runtime = provider.GetRequiredService<VoxelPortRuntime>();
+                var geyser = provider.GetRequiredService<PocketMC.Application.Interfaces.Instances.IGeyserDetector>();
+                return new VoxelPortLaunchArguments(
+                    VoxelPortAccount.Installed(() => state.GetRequiredAppRootPath()),
+                    geyser.IsGeyserInstalled,
+                    (root, token) => runtime.EnsureInstalledAsync(root, null, token),
+                    provider.GetService<Microsoft.Extensions.Logging.ILogger<VoxelPortLaunchArguments>>());
+            });
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                var runtime = provider.GetRequiredService<VoxelPortRuntime>();
+                var schedule = new VoxelPortUpdateSchedule(
+                    () => state.IsConfigured && state.Settings.VoxelPortAutoUpdate,
+                    () => runtime.IsInstalled(state.GetRequiredAppRootPath()),
+                    token => runtime.CheckForUpdateAsync(state.GetRequiredAppRootPath(), token),
+                    provider.GetService<Microsoft.Extensions.Logging.ILogger<VoxelPortUpdateSchedule>>());
+                schedule.Start();
+                return schedule;
+            });
+            services.AddSingleton(_ => new TunnelLog());
+            services.AddSingleton(provider =>
+            {
+                var state = provider.GetRequiredService<ApplicationState>();
+                var runtime = provider.GetRequiredService<VoxelPortRuntime>();
+                var account = provider.GetRequiredService<VoxelPortAccount>();
+                var registry = provider.GetRequiredService<PocketMC.Application.Services.Instances.InstanceRegistry>();
+                var jobObject = provider.GetRequiredService<JobObject>();
+                string Root() => state.GetRequiredAppRootPath();
+                return new CustomTunnelRunner(
+                    new CustomTunnelStore(() => System.IO.Path.Combine(VoxelPortRuntime.FolderIn(Root()), "custom-tunnels.json")),
+                    VoxelPortAccount.Installed(Root),
+                    async tunnel =>
+                    {
+                        await runtime.EnsureInstalledAsync(Root());
+                        // Forwarding other games arrived in agent 1.0.1.
+                        if (CustomTunnelTypes.IsCustom(tunnel.Type) && System.Version.Parse(runtime.InstalledVersion(Root())!) < new System.Version(1, 0, 1))
+                        {
+                            await runtime.CheckForUpdateAsync(Root());
+                            if (System.Version.Parse(runtime.InstalledVersion(Root())!) < new System.Version(1, 0, 1))
+                            {
+                                throw new System.InvalidOperationException("Custom tunnels need a newer VoxelPort agent, which is not published yet.");
+                            }
+                        }
+                    },
+                    async () =>
+                    {
+                        try
+                        {
+                            await runtime.EnsureInstalledAsync(Root());
+                            return (await account.RunAsync(VoxelPortRuntime.DataIn(Root()), VoxelPortAccountCommand.Status)).Rank;
+                        }
+                        catch (System.Exception)
+                        {
+                            // Not knowing the rank stops custom tunnels, with a message saying so.
+                            return null;
+                        }
+                    },
+                    () => registry.GetAll().Any(m => m.TunnelProvider == TunnelProviders.VoxelPort && m.VoxelPortPrimary),
+                    () => VoxelPortRuntime.DataIn(Root()),
+                    provider.GetRequiredService<TunnelLog>(),
+                    share =>
+                    {
+                        try
+                        {
+                            jobObject.AddProcess(share.Handle);
+                        }
+                        catch (System.Exception)
+                        {
+                            // The agent also stops when its input closes.
+                        }
+                    });
+            });
+            services.AddTransient<CustomTunnelsPanel>();
+            services.AddSingleton<VoxelPortTunnelCoordinator>();
+            services.AddSingleton<IVoxelPortControl, VoxelPortControl>();
+            services.AddTransient<VoxelPortCardViewModel>();
+            services.AddTransient<VoxelPortCard>();
+            services.AddSingleton<IVoxelPortSharing>(provider => provider.GetRequiredService<VoxelPortTunnelCoordinator>());
             services.AddSingleton<InstanceTunnelOrchestrator>();
             services.AddSingleton<IPlayitDialogService, PlayitDialogService>();
 
@@ -134,6 +231,11 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
             services.AddTransient<JavaSetupPage>();
             services.AddTransient<TunnelPage>();
             services.AddTransient<PlayitStatusPage>();
+            services.AddSingleton(_ =>
+            {
+                var client = new System.Net.Http.HttpClient();
+                return new VoxelPortStatusService((url, token) => client.GetStringAsync(url, token));
+            });
             services.AddTransient<PlayitStatusViewModel>();
             services.AddTransient<PortsMapPage>();
             services.AddTransient<AboutPage>();

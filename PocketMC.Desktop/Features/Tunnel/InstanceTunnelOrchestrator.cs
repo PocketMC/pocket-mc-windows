@@ -40,6 +40,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         private readonly IAppDispatcher _dispatcher;
         private readonly ILogger<InstanceTunnelOrchestrator> _logger;
         private readonly ISimpleVoiceChatDetector _voiceChatDetector;
+        private readonly IVoxelPortSharing? _voxelPort;
 
         private readonly HashSet<Guid> _resolutionsInFlight = new();
         private readonly object _lock = new();
@@ -56,8 +57,10 @@ namespace PocketMC.Desktop.Features.Tunnel
             IDialogService dialogService,
             IAppDispatcher dispatcher,
             ILogger<InstanceTunnelOrchestrator> logger,
-            ISimpleVoiceChatDetector voiceChatDetector)
+            ISimpleVoiceChatDetector voiceChatDetector,
+            IVoxelPortSharing? voxelPort = null)
         {
+            _voxelPort = voxelPort;
             _tunnelService = tunnelService;
             _playitAgentService = playitAgentService;
             _applicationState = applicationState;
@@ -74,6 +77,13 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         public async Task EnsureTunnelFlowAsync(InstanceCardViewModel vm)
         {
+            if ((_registry.GetById(vm.Id)?.TunnelProvider == TunnelProviders.VoxelPort))
+            {
+                InstanceMetadata shared = _registry.GetById(vm.Id)!;
+                _voxelPort?.Share(vm, BuildTunnelRequests(vm), shared.VoxelPortRegion, shared.VoxelPortPrimary);
+                return;
+            }
+
             if (!_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
             {
                 return;
@@ -191,7 +201,8 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         public async Task<bool> EnsureSimpleVoiceChatBeforeStartAsync(InstanceCardViewModel vm, bool isBeforeLaunch = false)
         {
-            if (!_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
+            if ((_registry.GetById(vm.Id)?.TunnelProvider == TunnelProviders.VoxelPort) ||
+                !_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
             {
                 return true;
             }
@@ -266,7 +277,8 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         public async Task<bool> EnsureSimpleVoiceChatBeforeStartAsync(InstanceMetadata metadata)
         {
-            if (!_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
+            if (metadata.TunnelProvider == TunnelProviders.VoxelPort ||
+                !_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
             {
                 return true;
             }
@@ -648,7 +660,8 @@ namespace PocketMC.Desktop.Features.Tunnel
             }
 
             // 3. Centralized tunnel creation
-            if (!_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
+            if (metadata.TunnelProvider == TunnelProviders.VoxelPort ||
+                !_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
             {
                 return;
             }

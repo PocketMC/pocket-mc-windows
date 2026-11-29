@@ -109,6 +109,50 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
         Assert.False(vm.IsTunnelResolving);
     }
 
+    [Fact]
+    public async Task EnsureTunnelFlowAsync_ForAVoxelPortInstance_SharesItAndLeavesPlayitAlone()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Java VoxelPort", serverType: "Paper");
+        workspace.WriteServerProperties(metadata.Id, "server-port=25565");
+        metadata.TunnelProvider = TunnelProviders.VoxelPort;
+        metadata.VoxelPortRegion = "eu";
+        workspace.InstanceManager.SaveMetadata(metadata, workspace.Registry.GetPath(metadata.Id)!);
+        int playitCalls = 0;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ =>
+        {
+            playitCalls++;
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        });
+        var sharing = new RecordingSharing();
+        InstanceTunnelOrchestrator orchestrator = CreateOrchestrator(workspace, apiClient, sharing);
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        // No Playit binary or secret exists: VoxelPort must not depend on either.
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        Assert.Equal(metadata.Id, Assert.Single(sharing.Shared).Id);
+        Assert.Contains(sharing.Ports, p => p == 25565);
+        Assert.Equal("eu", sharing.Region);
+        Assert.Equal(0, playitCalls);
+        Assert.True(await orchestrator.EnsureSimpleVoiceChatBeforeStartAsync(vm, isBeforeLaunch: true));
+    }
+
+    private sealed class RecordingSharing : IVoxelPortSharing
+    {
+        public List<InstanceCardViewModel> Shared { get; } = new();
+        public List<int> Ports { get; } = new();
+
+        public string? Region { get; private set; }
+
+        public void Share(InstanceCardViewModel vm, IReadOnlyList<PocketMC.Application.Services.Networking.PortCheckRequest> requests, string region, bool primary)
+        {
+            Region = region;
+            Shared.Add(vm);
+            Ports.AddRange(requests.Select(r => r.Port));
+        }
+    }
+
     private static InstanceCardViewModel CreateCard(PortReliabilityTestWorkspace workspace, InstanceMetadata metadata)
     {
         var processManager = workspace.CreateServerProcessManager();
@@ -123,7 +167,8 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 
     private static InstanceTunnelOrchestrator CreateOrchestrator(
         PortReliabilityTestWorkspace workspace,
-        PlayitApiClient apiClient)
+        PlayitApiClient apiClient,
+        IVoxelPortSharing? voxelPort = null)
     {
         PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
         harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
@@ -141,7 +186,8 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
             new SilentDialogService(),
             new ImmediateDispatcher(),
             NullLogger<InstanceTunnelOrchestrator>.Instance,
-            new PocketMC.Infrastructure.Networking.SimpleVoiceChatDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()));
+            new PocketMC.Infrastructure.Networking.SimpleVoiceChatDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()),
+            voxelPort);
     }
 
     private static HttpResponseMessage JsonResponse(string body)

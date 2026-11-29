@@ -7,7 +7,7 @@
       xmlns:presentation="clr-namespace:PocketMC.Desktop.Core.Presentation"
       mc:Ignorable="d"
       d:DesignHeight="800" d:DesignWidth="950"
-      Title="Playit Network Status"
+      Title="Network Status"
       Background="Transparent">
 
     <Page.Resources>
@@ -28,7 +28,7 @@
                                Padding="6"
                                ToolTip="Back to Tunnels"/>
                     <ui:TextBlock FontTypography="Title"
-                                  Text="Playit.gg Network Status"
+                                  Text="Network Status"
                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}"
                                   VerticalAlignment="Center"/>
                 </StackPanel>
@@ -38,7 +38,7 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     
-                    <TextBlock Text="Live monitoring of the global Playit.gg network and datacenter routing infrastructure."
+                    <TextBlock Text="The VoxelPort relays, with how long each takes to answer from this computer, and the Playit.gg network."
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                FontSize="13"
                                TextWrapping="Wrap"
@@ -74,6 +74,56 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" 
                               HorizontalScrollBarVisibility="Disabled"
                               Visibility="{Binding IsLoading, Converter={StaticResource VisibleIfFalse}}">
+                <StackPanel>
+                <TextBlock Text="VoxelPort relays" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                <ItemsControl ItemsSource="{Binding VoxelPortMonitors}" Margin="0,0,0,12">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <WrapPanel Orientation="Horizontal"/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Width="300" 
+                                    Margin="0,0,16,16"
+                                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="16">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    
+                                    <Ellipse Grid.Column="0" 
+                                             Width="12" Height="12" 
+                                             Fill="{Binding IconColor}" 
+                                             VerticalAlignment="Center"
+                                             Margin="0,0,12,0"/>
+                                             
+                                    <TextBlock Grid.Column="1" 
+                                               Text="{Binding Name}" 
+                                               FontSize="14" 
+                                               FontWeight="SemiBold" 
+                                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" 
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"/>
+                                               
+                                    <TextBlock Grid.Column="2" 
+                                               Text="{Binding StatusText}" 
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" 
+                                               VerticalAlignment="Center"
+                                               Margin="8,0,0,0"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="Playit.gg" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
                 <ItemsControl ItemsSource="{Binding Monitors}">
                     <ItemsControl.ItemsPanel>
                         <ItemsPanelTemplate>
@@ -121,6 +171,7 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                </StackPanel>
             </ScrollViewer>
             </Grid>
         </DockPanel>

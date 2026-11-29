@@ -1,0 +1,23 @@
+<ui:FluentWindow x:Class="PocketMC.Desktop.Features.Tunnel.TunnelLogWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="VoxelPort Console Logs" Width="820" Height="480"
+                 WindowStartupLocation="CenterOwner" ExtendsContentIntoTitleBar="True">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+        <ui:TitleBar Title="VoxelPort Console Logs"/>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="12,4,12,8">
+            <ComboBox ItemsSource="{Binding Sources}" SelectedItem="{Binding SelectedSource, Mode=TwoWay}" Width="220" Margin="0,0,8,0" AutomationProperties.Name="Which tunnel to show"/>
+            <ui:Button Content="Copy" Margin="0,0,8,0" Click="Copy_Click"/>
+            <ui:Button Content="Clear" Click="Clear_Click"/>
+        </StackPanel>
+        <TextBox x:Name="TxtLog" Grid.Row="2" Margin="12,0,12,12" Text="{Binding Text, Mode=OneWay}" IsReadOnly="True"
+                 FontFamily="Consolas" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" AcceptsReturn="True"
+                 AutomationProperties.Name="VoxelPort log" TextChanged="Log_TextChanged"/>
+    </Grid>
+</ui:FluentWindow>
