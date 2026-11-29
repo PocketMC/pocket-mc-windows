@@ -128,8 +128,14 @@ services.AddSingleton<PocketMC.Desktop.Features.Intelligence.SummaryStorageServi
             services.AddSingleton<ShellStartupCoordinator>();
             services.AddSingleton<ShellViewModel>();
             services.AddSingleton<TrayIconViewModel>();
-            services.AddSingleton(provider => new VoxelPortRuntime((url, destination, sha256, progress, token) =>
-                provider.GetRequiredService<DownloaderService>().DownloadFileAsync(url, destination, sha256, "SHA256", progress, token)));
+            services.AddSingleton(provider =>
+            {
+                var client = new System.Net.Http.HttpClient { Timeout = System.TimeSpan.FromSeconds(30) };
+                return new VoxelPortRuntime(
+                    (url, destination, sha256, progress, token) =>
+                        provider.GetRequiredService<DownloaderService>().DownloadFileAsync(url, destination, sha256, "SHA256", progress, token),
+                    (url, token) => client.GetByteArrayAsync(url, token));
+            });
             services.AddSingleton(provider =>
             {
                 var state = provider.GetRequiredService<ApplicationState>();

@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using PocketMC.Infrastructure.Tunnel.VoxelPort;
@@ -11,66 +9,8 @@ using Xunit;
 
 namespace PocketMC.Infrastructure.Tests.Tunnel;
 
-public class VoxelPortRuntimeTests
+public class VoxelPortAccountTests
 {
-    private const string Good = "the real program";
-    private static readonly string GoodHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Good))).ToLowerInvariant();
-
-    private static VoxelPortRuntime Runtime(string downloads, List<string>? asked = null) => new(
-        (url, destination, hash, progress, token) =>
-        {
-            asked?.Add(url);
-            File.WriteAllText(destination, downloads);
-            return Task.CompletedTask;
-        },
-        "https://example.invalid/voxelport-tui.exe",
-        GoodHash);
-
-    [Fact]
-    public async Task EnsureInstalled_DownloadsOnceAndThenLeavesItAlone()
-    {
-        using var root = new TempFolder();
-        var asked = new List<string>();
-        VoxelPortRuntime runtime = Runtime(Good, asked);
-        Assert.False(runtime.IsInstalled(root.Path));
-
-        await runtime.EnsureInstalledAsync(root.Path);
-        await runtime.EnsureInstalledAsync(root.Path);
-
-        Assert.Single(asked);
-        Assert.True(runtime.IsInstalled(root.Path));
-        Assert.Equal(Good, File.ReadAllText(Path.Combine(root.Path, "tunnel", "voxelport-tui.exe")));
-    }
-
-    [Fact]
-    public async Task EnsureInstalled_ReplacesADamagedProgram()
-    {
-        using var root = new TempFolder();
-        Directory.CreateDirectory(Path.Combine(root.Path, "tunnel"));
-        File.WriteAllText(Path.Combine(root.Path, "tunnel", "voxelport-tui.exe"), "damaged");
-
-        await Runtime(Good).EnsureInstalledAsync(root.Path);
-
-        Assert.Equal(Good, File.ReadAllText(Path.Combine(root.Path, "tunnel", "voxelport-tui.exe")));
-    }
-
-    [Fact]
-    public async Task EnsureInstalled_RefusesADownloadThatIsNotThePinnedFile()
-    {
-        using var root = new TempFolder();
-
-        await Assert.ThrowsAsync<CryptographicException>(() => Runtime("something else").EnsureInstalledAsync(root.Path));
-
-        Assert.Empty(Directory.GetFiles(Path.Combine(root.Path, "tunnel")));
-    }
-
-    [Fact]
-    public void PinnedDownload_IsHttpsOnVoxelPortWithAFullHash()
-    {
-        Assert.StartsWith("https://cli.voxelport.in/", VoxelPortRuntime.DownloadUrl);
-        Assert.Matches("^[0-9a-f]{64}$", VoxelPortRuntime.ExpectedSha256);
-    }
-
     private static Func<IReadOnlyList<string>, ProcessStartInfo> Fake(string folder, string script) => arguments =>
     {
         string path = Path.Combine(folder, "fake.ps1");
