@@ -60,6 +60,30 @@ public sealed class AppConfigRemoteRefreshValidationTests
         Assert.False(AppConfig.TryValidateRemoteConfigYaml(oversized, out string? rejection));
     }
 
+    [Fact]
+    public void TryValidateRemoteConfigYaml_RejectsUnquotedPlaintextHttpUrl()
+    {
+        // ParseYamlContent accepts unquoted URL scalars, so the validator must catch an
+        // unquoted http:// value too (validator/consumer differential).
+        string yaml = MinimalValidYaml + "custom_endpoint: http://insecure.example.com/api\n";
+
+        Assert.False(AppConfig.TryValidateRemoteConfigYaml(yaml, out string? rejection));
+        Assert.Contains("http", rejection, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void TryValidateRemoteConfigYaml_RejectsIdentityBlockOnlyInComments()
+    {
+        // A junk document that merely mentions the identity keys inside comments must be rejected.
+        const string commentIdentity = """
+            # app_name: "PocketMC"
+            # version: 9.9.9
+            link_discord: "https://discord.gg/new-updated-link"
+            """;
+
+        Assert.False(AppConfig.TryValidateRemoteConfigYaml(commentIdentity, out _));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

@@ -30,8 +30,9 @@ namespace PocketMC.Infrastructure.Configuration
         /// <summary>
         /// Structural + scheme guard for remote (and locally cached) pocketmc.yml documents.
         /// A valid document is a full YAML config carrying the application identity block
-        /// (app_name + version) and https-only URL values. Fragments, junk, or malformed
-        /// bodies are rejected so they can never clobber the embedded baseline or the local cache.
+        /// (app_name + version as line-anchored keys) and no plaintext-http URLs. Fragments,
+        /// junk, or malformed bodies are rejected so they can never clobber the embedded
+        /// baseline or the local cache.
         /// </summary>
         public static bool TryValidateRemoteConfigYaml(string? yaml, out string? rejectionReason)
         {
@@ -49,33 +50,25 @@ namespace PocketMC.Infrastructure.Configuration
                 return false;
             }
 
-            if (!yaml.Contains("app_name:", StringComparison.Ordinal) ||
-                !yaml.Contains("version:", StringComparison.Ordinal))
+            // Line-anchored identity block: the substrings must begin a real key line and carry
+            // a value, not merely appear inside a comment or another string.
+            if (!Regex.IsMatch(yaml, @"(?m)^\s*app_name\s*:\s*[""']?[^""'\r\n]", RegexOptions.None) ||
+                !Regex.IsMatch(yaml, @"(?m)^\s*version\s*:\s*[""']?[0-9]+\.[0-9]+", RegexOptions.None))
             {
                 rejectionReason = "Document is missing the application identity block (app_name/version).";
                 return false;
             }
 
-            foreach (string url in ExtractUrlValues(yaml))
+            // Differential-proof scheme check: ParseYamlContent accepts unquoted URL scalars in
+            // addition to quoted/list forms, so any plaintext-http URL anywhere in the document
+            // is rejected — the validator and the consumer cannot diverge on this.
+            if (Regex.IsMatch(yaml, "http://", RegexOptions.IgnoreCase))
             {
-                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                {
-                    rejectionReason = $"Non-https URL detected: {url}";
-                    return false;
-                }
+                rejectionReason = "Non-https URL detected: plaintext http:// URLs are not allowed.";
+                return false;
             }
 
             return true;
-        }
-
-        private static IEnumerable<string> ExtractUrlValues(string yaml)
-        {
-            // Quoted values (key: "https://...") and list items ("-\n  https://..." / "- "https://...").
-            var pattern = new Regex("\"(https?://[^\"]+)\"|-\\s*'?(https?://[^\\s\"']+)");
-            foreach (Match match in pattern.Matches(yaml))
-            {
-                yield return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
-            }
         }
 
         private static readonly object _configLock = new();
