@@ -2079,7 +2079,9 @@ namespace PocketMC.Desktop.Features.Setup
             try
             {
                 // Fast-path: already exempt — no need for another UAC prompt.
-                if (UwpLoopbackHelper.IsExemptionPresent())
+                // Awaited on the UI thread so the check (up to ~5s for CheckNetIsolation.exe)
+                // can never block/park the UI thread.
+                if (await UwpLoopbackHelper.IsExemptionPresentAsync())
                 {
                     if (statusText != null)
                     {

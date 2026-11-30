@@ -286,7 +286,8 @@ namespace PocketMC.Infrastructure.Tunnel
             {
                 try
                 {
-                    return File.ReadLines(logPath).TakeLast(500).ToList();
+                    // Bounded tail read: does not materialize the entire log file.
+                    return PocketMC.Domain.Storage.LogTailReader.ReadTailLines(logPath, 500);
                 }
                 catch
                 {

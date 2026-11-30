@@ -84,7 +84,7 @@ public static class UwpLoopbackHelper
         }
     }
 
-    private static async Task<bool> IsExemptionPresentAsync()
+    public static async Task<bool> IsExemptionPresentAsync()
     {
         var psi = new DiagnosticsProcessStartInfo
         {

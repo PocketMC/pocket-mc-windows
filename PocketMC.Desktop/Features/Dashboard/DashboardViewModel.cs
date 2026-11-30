@@ -137,11 +137,11 @@ namespace PocketMC.Desktop.Features.Dashboard
             _isActive = false;
         }
 
-        private void OnInstancesChanged(object? sender, EventArgs e) => _dispatcher.Invoke(_listVm.LoadInstances);
+        private void OnInstancesChanged(object? sender, EventArgs e) => _dispatcher.InvokeAsync(_listVm.LoadInstances);
 
         private void OnInstanceStateChanged(Guid instanceId, ServerState state)
         {
-            _dispatcher.Invoke(() =>
+            _dispatcher.InvokeAsync(() =>
             {
                 var vm = _listVm.GetById(instanceId);
                 if (vm == null) return;
@@ -183,7 +183,7 @@ namespace PocketMC.Desktop.Features.Dashboard
 
         private void OnRestartCountdownTick(Guid instanceId, int secondsRemaining)
         {
-            _dispatcher.Invoke(() =>
+            _dispatcher.InvokeAsync(() =>
             {
                 var vm = _listVm.GetById(instanceId);
                 if (vm == null) return;
@@ -227,7 +227,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                         {
                             _applicationState.SetNumericTunnelAddress(vm.Id, mainTunnel.NumericAddress);
                         }
-                        _dispatcher.Invoke(() =>
+                        _ = _dispatcher.InvokeAsync(() =>
                         {
                             vm.TunnelAddress = mainTunnel.PublicAddress;
                             vm.NumericTunnelAddress = mainTunnel.NumericAddress;
@@ -249,7 +249,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                             {
                                 _applicationState.SetBedrockNumericTunnelAddress(vm.Id, geyserTunnel.NumericAddress);
                             }
-                            _dispatcher.Invoke(() =>
+                            _ = _dispatcher.InvokeAsync(() =>
                             {
                                 vm.BedrockTunnelAddress = geyserTunnel.PublicAddress;
                                 vm.BedrockNumericTunnelAddress = geyserTunnel.NumericAddress;
@@ -272,7 +272,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                             {
                                 _applicationState.SetVoiceChatNumericTunnelAddress(vm.Id, voiceTunnel.NumericAddress);
                             }
-                            _dispatcher.Invoke(() =>
+                            _ = _dispatcher.InvokeAsync(() =>
                             {
                                 vm.VoiceChatTunnelAddress = voiceTunnel.PublicAddress;
                                 vm.VoiceChatNumericTunnelAddress = voiceTunnel.NumericAddress;

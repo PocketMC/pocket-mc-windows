@@ -26,6 +26,7 @@ namespace PocketMC.Infrastructure.Tunnel
         private readonly ILogger<PlayitAgentProcessManager> _logger;
         private Process? _process;
         private StreamWriter? _logWriter;
+        private CancellationTokenSource? _readerCts;
         private bool _isDisposed;
 
         public event Action<string>? OnOutputLineReceived;
@@ -76,8 +77,12 @@ namespace PocketMC.Infrastructure.Tunnel
             try { _jobObject.AddProcess(_process.Handle); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to assign playit.exe to job object."); }
 
-            Task.Run(() => ReadStreamAsync(_process.StandardOutput, OnOutputLineReceived));
-            Task.Run(() => ReadStreamAsync(_process.StandardError, OnErrorLineReceived));
+            // Readers are cancellable so a silent/stuck agent cannot park fire-and-forget
+            // reader threads forever; Stop/Dispose cancel them.
+            _readerCts = new CancellationTokenSource();
+            CancellationToken readerToken = _readerCts.Token;
+            Task.Run(() => ReadStreamAsync(_process.StandardOutput, OnOutputLineReceived, readerToken));
+            Task.Run(() => ReadStreamAsync(_process.StandardError, OnErrorLineReceived, readerToken));
         }
 
         public void Stop()
@@ -97,6 +102,7 @@ namespace PocketMC.Infrastructure.Tunnel
             }
             finally
             {
+                _readerCts?.Cancel();
                 _process.Dispose();
                 _process = null;
                 _logWriter?.Dispose();
@@ -109,17 +115,25 @@ namespace PocketMC.Infrastructure.Tunnel
             if (_process == null)
                 return;
 
+            // A stuck process must not hang shutdown: bound the exit-wait. If it times out,
+            // the Job Object reaps the process on app close.
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            if (token == default || !token.IsCancellationRequested)
+            {
+                cts.CancelAfter(TimeSpan.FromSeconds(5));
+            }
+
             try
             {
                 if (!_process.HasExited)
                 {
                     _process.Kill(entireProcessTree: true);
-                    await _process.WaitForExitAsync(token);
+                    await _process.WaitForExitAsync(cts.Token);
                 }
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            catch (OperationCanceledException) when (cts.Token.IsCancellationRequested)
             {
-                throw;
+                // Bounded wait expired — the job object guarantees process reaping.
             }
             catch (Exception ex)
             {
@@ -127,6 +141,7 @@ namespace PocketMC.Infrastructure.Tunnel
             }
             finally
             {
+                _readerCts?.Cancel();
                 _process.Dispose();
                 _process = null;
                 _logWriter?.Dispose();
@@ -144,19 +159,24 @@ namespace PocketMC.Infrastructure.Tunnel
             }
         }
 
-        private async Task ReadStreamAsync(StreamReader reader, Action<string>? onLine)
+        private async Task ReadStreamAsync(StreamReader reader, Action<string>? onLine, CancellationToken cancellation)
         {
             try
             {
                 string? line;
-                while ((line = await reader.ReadLineAsync()) != null)
+                while (!cancellation.IsCancellationRequested &&
+                       (line = await reader.ReadLineAsync(cancellation)) != null)
                 {
                     onLine?.Invoke(line);
                 }
             }
-            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or OperationCanceledException)
             {
-                // Process ending
+                // Process ending or reader cancelled
+                if (ex is OperationCanceledException)
+                {
+                    _logger.LogDebug("Playit agent log reader was cancelled.");
+                }
             }
         }
 
@@ -165,6 +185,8 @@ namespace PocketMC.Infrastructure.Tunnel
             if (!_isDisposed)
             {
                 Stop();
+                _readerCts?.Dispose();
+                _readerCts = null;
                 _isDisposed = true;
             }
         }

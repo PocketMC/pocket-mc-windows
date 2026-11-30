@@ -53,21 +53,33 @@ namespace PocketMC.Desktop.Features.Tunnel
             try
             {
                 var statusData = await _playitStatusService.GetNetworkStatusAsync(CancellationToken.None);
-                
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
+
+                // Never block a background thread on the UI thread: run inline when we are
+                // already on the UI thread, otherwise queue a fire-and-forget operation.
+                var dispatcher = System.Windows.Application.Current.Dispatcher;
+                if (dispatcher.CheckAccess())
                 {
-                    Monitors.Clear();
-                    foreach (var monitor in statusData)
-                    {
-                        Monitors.Add(new PlayitStatusMonitorViewModel(monitor));
-                    }
-                    LastUpdated = L.F("Last updated: {0}", DateTime.Now.ToString("t"));
-                });
+                    UpdateMonitors(statusData);
+                }
+                else
+                {
+                    _ = dispatcher.InvokeAsync(() => UpdateMonitors(statusData));
+                }
             }
             finally
             {
                 IsLoading = false;
             }
+        }
+
+        private void UpdateMonitors(System.Collections.Generic.IReadOnlyCollection<PocketMC.Domain.Models.Tunnel.PlayitStatusMonitor> statusData)
+        {
+            Monitors.Clear();
+            foreach (var monitor in statusData)
+            {
+                Monitors.Add(new PlayitStatusMonitorViewModel(monitor));
+            }
+            LastUpdated = L.F("Last updated: {0}", DateTime.Now.ToString("t"));
         }
 
         private void GoBack()

@@ -16,7 +16,7 @@ namespace PocketMC.Desktop.Features.Shell
         public TrayIconViewModel(ServerProcessManager processManager)
         {
             _processManager = processManager;
-            _processManager.OnInstanceStateChanged += (id, state) => System.Windows.Application.Current.Dispatcher.Invoke(UpdateTooltip);
+            _processManager.OnInstanceStateChanged += (id, state) => System.Windows.Application.Current.Dispatcher.InvokeAsync(UpdateTooltip);
             UpdateTooltip();
         }
 

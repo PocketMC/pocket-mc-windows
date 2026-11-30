@@ -297,7 +297,9 @@ namespace PocketMC.Desktop.Features.Console
 
         private void OnStateChanged(ServerState state)
         {
-            Dispatcher.Invoke(() =>
+            // Fire-and-forget: this fires from background event threads and must not
+            // block them on a possibly-busy UI thread.
+            Dispatcher.InvokeAsync(() =>
             {
                 OnPropertyChanged(nameof(StatusText));
                 OnPropertyChanged(nameof(StatusColor));
@@ -317,7 +319,7 @@ namespace PocketMC.Desktop.Features.Console
 
         private void OnServerCrashed(string crashContext)
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.InvokeAsync(() =>
             {
                 TxtCrashLog.Text = crashContext;
                 CrashBanner.Visibility = Visibility.Visible;
@@ -1144,7 +1146,9 @@ Logs:
         {
             if (e.InstanceId != _metadata.Id) return;
 
-            Dispatcher.Invoke(() =>
+            // Fires from the resource-monitor timer thread — fire-and-forget so the timer
+            // thread never blocks on a busy UI thread.
+            Dispatcher.InvokeAsync(() =>
             {
                 var usage = e.Metrics.RamUsageMb;
                 var max = _metadata.MaxRamMb;

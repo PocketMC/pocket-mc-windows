@@ -298,7 +298,11 @@ public sealed class CloudflaredQuickTunnelProvider : IRemoteTunnelProvider, IDis
         _disposed = true;
         try
         {
-            StopAsync(CancellationToken.None).GetAwaiter().GetResult();
+            // Bounded stop: a wedged cloudflared process must not hang the app-exit path.
+            // If the wait times out, the Job Object (KILL_ON_JOB_CLOSE) still reaps the
+            // process when the app exits.
+            using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            StopAsync(stopCts.Token).GetAwaiter().GetResult();
         }
         catch
         {
