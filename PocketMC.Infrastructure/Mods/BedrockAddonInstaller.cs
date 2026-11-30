@@ -1015,13 +1015,18 @@ namespace PocketMC.Infrastructure.Mods
         {
             foreach (var sub in new[] { BehaviorPacksDir, ResourcePacksDir })
             {
-                string dir = Path.Combine(serverDir, sub, addonPathOrId);
-                if (Directory.Exists(dir))
+                // The addon id is user-supplied; resolve it through PathSafety so
+                // "../"-style ids cannot delete outside the instance folder.
+                string? safePath = PathSafety.ValidateContainedPath(
+                    serverDir, Path.Combine(sub, addonPathOrId));
+                if (safePath == null || !Directory.Exists(safePath))
                 {
-                    await Task.Run(() => Directory.Delete(dir, recursive: true), ct);
-                    _logger.LogInformation("Deleted pack directory {Dir}.", dir);
-                    break;
+                    continue;
                 }
+
+                await Task.Run(() => Directory.Delete(safePath, recursive: true), ct);
+                _logger.LogInformation("Deleted pack directory {Dir}.", safePath);
+                break;
             }
         }
 

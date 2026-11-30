@@ -126,6 +126,28 @@ public sealed class BedrockAddonInstallerSecurityTests : IDisposable
         Assert.DoesNotContain("catch\n", methodSource, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task UninstallAsync_WhenAddonIdContainsTraversal_DoesNotDeleteOutsideTheInstance()
+    {
+        Directory.CreateDirectory(_tempDirectory);
+        string serverDir = Path.Combine(_tempDirectory, "server");
+        string evilDir = Path.Combine(_tempDirectory, "evil");
+        Directory.CreateDirectory(Path.Combine(serverDir, "behavior_packs"));
+        Directory.CreateDirectory(Path.Combine(serverDir, "resource_packs"));
+        Directory.CreateDirectory(evilDir);
+        string canary = Path.Combine(evilDir, "keep.txt");
+        await File.WriteAllTextAsync(canary, "do not delete");
+
+        var installer = new BedrockAddonInstaller(NullLogger<BedrockAddonInstaller>.Instance);
+
+        // "../../evil" combined with <packs>/ resolves to the instance's parent folder —
+        // a user-supplied id must never be able to delete instance-external directories.
+        await installer.UninstallAsync("../../evil", serverDir);
+
+        Assert.True(File.Exists(canary), "An addon id containing ../ deleted a directory outside the instance.");
+        Assert.True(Directory.Exists(evilDir));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))
