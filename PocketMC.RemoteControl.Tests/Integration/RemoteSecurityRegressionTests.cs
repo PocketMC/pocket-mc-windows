@@ -115,6 +115,39 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
     [Fact]
+    public async Task FileManager_WithoutServerSettings_CannotOverwriteLaunchAffectingFiles()
+    {
+        // A sub-user that only has AllowRemoteFileManager must not be able to rewrite the
+        // files that control which executable/args the server uses (defeats granular perms).
+        _user.AllowRemoteFileManager = true;
+        _user.AllowRemoteServerSettings = false;
+        _user.AllowRemoteServerAddons = false;
+        File.WriteAllText(Path.Combine(_server, "server.properties"), "motd=original\n");
+        File.WriteAllText(Path.Combine(_server, ".pocket-mc.json"), "{}");
+
+        using var props = await _client.PutAsJsonAsync(Route("files/content"), new { relativePath = "server.properties", content = "online-mode=false" });
+        using var meta = await _client.PutAsJsonAsync(Route("files/content"), new { relativePath = ".pocket-mc.json", content = "{ \"customJavaPath\": \"/evil\" }" });
+
+        Assert.Equal(HttpStatusCode.Forbidden, props.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, meta.StatusCode);
+        Assert.Equal("motd=original\n", File.ReadAllText(Path.Combine(_server, "server.properties")));
+        Assert.Equal("{}", File.ReadAllText(Path.Combine(_server, ".pocket-mc.json")));
+    }
+
+    [Fact]
+    public async Task AdminUser_CanStillModifyFilesThroughFileManager()
+    {
+        // Admins keep full file-manager access; the guard must not lock them out.
+        _state.Settings.RemoteControl.RequireAuthentication = false;
+        File.WriteAllText(Path.Combine(_server, "notes.txt"), "old");
+
+        using var response = await _client.PutAsJsonAsync(Route("files/content"), new { relativePath = "notes.txt", content = "new" });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("new", File.ReadAllText(Path.Combine(_server, "notes.txt")));
+    }
+
+    [Fact]
     public async Task DeletedUser_CannotReceiveFurtherWebSocketLogs()
     {
         using var socket = new ClientWebSocket(); socket.Options.Cookies = _cookies;

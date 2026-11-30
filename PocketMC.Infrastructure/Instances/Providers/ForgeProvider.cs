@@ -165,9 +165,11 @@ public class ForgeProvider : IServerSoftwareProvider
         string baseMaven = PocketMC.Infrastructure.Configuration.AppConfig.ProviderForgeMaven;
         string url = $"{baseMaven}/{mcVersion}-{forgeVersion}/forge-{mcVersion}-{forgeVersion}-installer.jar";
 
-        // NOTE: Forge installers need to be RUN to generate the server. 
+        // NOTE: Forge installers need to be RUN to generate the server.
         // For now, we download the installer. The instance launch logic will need to handle the "installation" step.
-        await _downloader.DownloadFileAsync(url, destinationPath, null, progress, cancellationToken);
+        // Pin the installer against the first-party published SHA-1 so a jar served through a
+        // third-party mirror is still verified against the authoritative bytes.
+        await NeoForgeProvider.DownloadVerifiedInstallerAsync(_httpClient, url, _downloader, destinationPath, progress, cancellationToken);
     }
 
     private async Task<string> GetLatestForgeVersionAsync(string mcVersion)

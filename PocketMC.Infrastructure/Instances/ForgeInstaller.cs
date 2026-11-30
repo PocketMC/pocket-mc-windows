@@ -91,12 +91,17 @@ public class ForgeInstaller
             {
                 FileName = javaPath,
                 WorkingDirectory = workingDir,
-                Arguments = $"-Djava.awt.headless=true -Dforge.stdout=true -jar {runnableInstaller} --installServer",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
                 CreateNoWindow = true
             };
+            // ArgumentList avoids the quoting pitfalls of a single Arguments string.
+            installerPsi.ArgumentList.Add("-Djava.awt.headless=true");
+            installerPsi.ArgumentList.Add("-Dforge.stdout=true");
+            installerPsi.ArgumentList.Add("-jar");
+            installerPsi.ArgumentList.Add(runnableInstaller);
+            installerPsi.ArgumentList.Add("--installServer");
 
             try
             {

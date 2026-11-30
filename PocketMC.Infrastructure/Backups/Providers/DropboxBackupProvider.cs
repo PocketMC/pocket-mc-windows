@@ -133,7 +133,7 @@ public class DropboxBackupProvider : ICloudBackupProvider
         if (!string.IsNullOrEmpty(error)) throw new Exception($"Dropbox Auth Error: {error}");
         if (string.IsNullOrEmpty(code)) throw new Exception("No code returned.");
 
-        var client = new HttpClient();
+        using var client = new HttpClient();
         var content = new FormUrlEncodedContent(new[]
         {
             new KeyValuePair<string, string>("grant_type", "authorization_code"),

@@ -770,6 +770,11 @@ public sealed class RemoteDashboardHost
             string? targetPath = GetSanitizedPath(serverDir, req.RelativePath);
             if (targetPath == null) return Results.BadRequest(new { error = "Invalid file path." });
 
+            if (!CanModifyProtectedFile(context, targetPath, serverDir))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
             using var operation = await _operations.AcquireAsync(serverDir, cancellationToken: context.RequestAborted);
             await PocketMC.Domain.Storage.FileUtils.AtomicWriteAllTextAsync(targetPath, req.Content ?? string.Empty, cancellationToken: context.RequestAborted);
             _auditLogService.Log(context.User.Identity?.Name, "file.save", instanceId, req.RelativePath);
@@ -792,6 +797,11 @@ public sealed class RemoteDashboardHost
             if (targetPath == null || string.Equals(targetPath, Path.GetFullPath(serverDir), StringComparison.OrdinalIgnoreCase))
             {
                 return Results.BadRequest(new { error = "Cannot delete root instance folder." });
+            }
+
+            if (!CanModifyProtectedFile(context, targetPath, serverDir))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             }
 
             if (File.Exists(targetPath))
@@ -848,6 +858,11 @@ public sealed class RemoteDashboardHost
 
                 string? destinationPath = GetSanitizedPath(serverDir, Path.Combine(targetFolderRel, fileName));
                 if (destinationPath == null) continue;
+
+                if (!CanModifyProtectedFile(context, destinationPath, serverDir))
+                {
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                }
 
                 using var operation = await _operations.AcquireAsync(serverDir, cancellationToken: context.RequestAborted);
                 string staged = destinationPath + $".{Guid.NewGuid():N}.upload";
@@ -1206,6 +1221,45 @@ public sealed class RemoteDashboardHost
         }
 
         return PathSafety.ValidateContainedPath(baseDir, normalizedRel);
+    }
+
+    // Files at the instance root that control what the server launches with (executable,
+    // JVM args, op/whitelists). A sub-user holding only AllowRemoteFileManager must not be
+    // able to rewrite them — that would defeat the granular AllowRemote* permission model.
+    private static readonly HashSet<string> LaunchAffectingRootFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".pocket-mc.json",
+        "server.properties",
+        "ops.json",
+        "whitelist.json",
+        "allowlist.json",
+        "banned-players.json",
+        "banned-ips.json",
+        "win_args.txt",
+        "user_jvm_args.txt",
+        "unix_args.txt",
+        "run.bat",
+        "run.sh"
+    };
+
+    private bool CanModifyProtectedFile(HttpContext context, string? targetPath, string serverDir)
+    {
+        if (IsAdmin(context)) return true;
+        if (string.IsNullOrEmpty(targetPath)) return true;
+
+        string directory = Path.GetDirectoryName(Path.GetFullPath(targetPath))!;
+        if (!string.Equals(directory, Path.GetFullPath(serverDir), StringComparison.OrdinalIgnoreCase))
+        {
+            return true; // Only instance-root files are protected; sub-folders are fine.
+        }
+
+        if (!LaunchAffectingRootFiles.Contains(Path.GetFileName(targetPath)))
+        {
+            return true;
+        }
+
+        // Rewriting a launch-affecting root file requires the server-settings permission.
+        return HasPermission(context, u => u.AllowRemoteServerSettings);
     }
 }
 

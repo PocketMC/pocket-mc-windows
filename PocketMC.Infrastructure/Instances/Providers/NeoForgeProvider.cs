@@ -172,7 +172,33 @@ public class NeoForgeProvider : IServerSoftwareProvider
     {
         string baseMaven = PocketMC.Infrastructure.Configuration.AppConfig.ProviderNeoForgeMaven;
         string url = $"{baseMaven}/{neoforgeVersion}/neoforge-{neoforgeVersion}-installer.jar";
-        await _downloader.DownloadFileAsync(url, destinationPath, null, progress, cancellationToken);
+        await DownloadVerifiedInstallerAsync(_httpClient, url, _downloader, destinationPath, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Downloads a Forge/NeoForge installer jar, pinning it against the first-party published
+    /// SHA-1 when that sidecar is reachable. The digest is always fetched from the origin maven
+    /// host, so a jar served through a third-party mirror is still verified against the
+    /// authoritative bytes. When the sidecar is unavailable (origin blocked), the download
+    /// proceeds without a pin rather than failing — the mirror exists for exactly that case.
+    /// </summary>
+    internal static async Task DownloadVerifiedInstallerAsync(
+        HttpClient sidecarHttp,
+        string installerUrl,
+        DownloaderService downloader,
+        string destinationPath,
+        IProgress<DownloadProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        string? expectedSha1 = await MavenInstallerIntegrity.ResolveInstallerSha1Async(sidecarHttp, installerUrl, cancellationToken);
+
+        await downloader.DownloadFileAsync(
+            installerUrl,
+            destinationPath,
+            expectedSha1,
+            expectedSha1 == null ? null : "sha1",
+            progress,
+            cancellationToken);
     }
 }
 

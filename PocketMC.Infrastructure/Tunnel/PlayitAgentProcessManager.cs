@@ -45,7 +45,7 @@ namespace PocketMC.Infrastructure.Tunnel
         public bool IsRunning => _process != null && !_process.HasExited;
         public int? ProcessId => _process?.Id;
 
-        public void Start(string executablePath, string logFilePath, string? arguments = null)
+        public void Start(string executablePath, string logFilePath, params string[] arguments)
         {
             if (IsRunning) return;
 
@@ -64,7 +64,6 @@ namespace PocketMC.Infrastructure.Tunnel
             var psi = new ProcessStartInfo
             {
                 FileName = executablePath,
-                Arguments = arguments ?? string.Empty,
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -72,6 +71,13 @@ namespace PocketMC.Infrastructure.Tunnel
                 CreateNoWindow = true,
                 StandardOutputEncoding = Encoding.UTF8
             };
+
+            // ArgumentList (not a pre-quoted Arguments string) so paths with spaces or
+            // non-ASCII characters are passed through as intact argv entries.
+            foreach (string argument in arguments)
+            {
+                psi.ArgumentList.Add(argument);
+            }
 
             _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
             _process.Exited += (s, e) => OnProcessExited?.Invoke(_process?.ExitCode ?? -1);

@@ -43,7 +43,10 @@ namespace PocketMC.Desktop.Composition
             {
                 client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
                 client.Timeout = TimeSpan.FromMinutes(20);
-            }).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            })
+            // Retry-only (no circuit breaker): DownloadMirrorHandler owns the manual
+            // mirror-fallback loop; a breaker here would short-circuit the fallbacks.
+            .AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
 
             services.AddSingleton<DownloadMirrorService>(provider =>
             {
@@ -121,17 +124,17 @@ namespace PocketMC.Desktop.Composition
             services.AddSingleton<IGeyserDetector, GeyserDetector>();
             services.AddSingleton<ISimpleVoiceChatDetector, SimpleVoiceChatDetector>();
             services.AddSingleton<IImageProcessingService, ImageProcessingService>();
-            services.AddHttpClient<PhpProvisioningService>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<PhpProvisioningService>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
             services.AddSingleton<GeyserProvisioningService>();
             services.AddSingleton<BedrockAddonInstaller>();
 
-            services.AddHttpClient<VanillaProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
-            services.AddHttpClient<FabricProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
-            services.AddHttpClient<ForgeProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
-            services.AddHttpClient<NeoForgeProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
-            services.AddHttpClient<PaperProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
-            services.AddHttpClient<PocketmineProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
-            services.AddHttpClient<BedrockBdsProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddStandardResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<VanillaProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<FabricProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<ForgeProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<NeoForgeProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<PaperProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<PocketmineProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
+            services.AddHttpClient<BedrockBdsProvider>(client => client.DefaultRequestHeaders.Add("User-Agent", $"{AppConfig.AppName}-Desktop/{AppConfig.AppVersion}")).AddTransientResilience().AddHttpMessageHandler<LoggingHttpMessageHandler>().AddHttpMessageHandler<DownloadMirrorHandler>();
 
             services.AddSingleton<IServerSoftwareProvider>(provider => provider.GetRequiredService<VanillaProvider>());
             services.AddSingleton<IServerSoftwareProvider>(provider => provider.GetRequiredService<FabricProvider>());
