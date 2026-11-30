@@ -155,6 +155,7 @@ namespace PocketMC.Infrastructure.Configuration
         public static string ProviderAdoptiumApi { get; private set; } = "https://api.adoptium.net/v3";
         public static string ProviderModrinthApi { get; private set; } = "https://api.modrinth.com/v2";
         public static string ProviderCurseForgeApi { get; private set; } = "https://api.curseforge.com/v1";
+        public static string ProviderCurseForgeCdn { get; private set; } = "https://edge.forgecdn.net";
         public static string ProviderPlayitApi { get; private set; } = "https://api.playit.gg";
         public static string ProviderPlayitStatus { get; private set; } = "https://status.playit.gg/api/status?days=1";
         public static string ProviderGeyserApi { get; private set; } = "https://download.geysermc.org/v2/projects";
@@ -476,6 +477,9 @@ namespace PocketMC.Infrastructure.Configuration
 
                             var pCurseForge = Regex.Match(trimmed, @"provider_curseforge_api:\s*""?([^""\r\n]+)""?");
                             if (pCurseForge.Success) ProviderCurseForgeApi = pCurseForge.Groups[1].Value;
+
+                            var pCurseForgeCdn = Regex.Match(trimmed, @"provider_curseforge_cdn:\s*""?([^""\r\n]+)""?");
+                            if (pCurseForgeCdn.Success) ProviderCurseForgeCdn = pCurseForgeCdn.Groups[1].Value;
 
                             var pPlayit = Regex.Match(trimmed, @"provider_playit_api:\s*""?([^""\r\n]+)""?");
                             if (pPlayit.Success) ProviderPlayitApi = pPlayit.Groups[1].Value;

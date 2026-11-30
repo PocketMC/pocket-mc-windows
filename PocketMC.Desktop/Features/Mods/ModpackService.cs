@@ -539,7 +539,8 @@ namespace PocketMC.Desktop.Features.Mods
                                 {
                                     try
                                     {
-                                        var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.curseforge.com/v1/mods/{projectId}/files/{fileId}");
+                                        string curseForgeApi = PocketMC.Infrastructure.Configuration.AppConfig.ProviderCurseForgeApi;
+                                        var request = new HttpRequestMessage(HttpMethod.Get, $"{curseForgeApi}/mods/{projectId}/files/{fileId}");
                                         request.Headers.Add("x-api-key", apiKey);
                                         var httpResponse = await _httpClient.SendAsync(request);
                                         if (httpResponse.IsSuccessStatusCode)
@@ -560,7 +561,7 @@ namespace PocketMC.Desktop.Features.Mods
                                 {
                                     long part1 = idVal / 1000;
                                     long part2 = idVal % 1000;
-                                    downloadUrl = $"https://edge.forgecdn.net/files/{part1}/{part2:D3}/{Uri.EscapeDataString(fileName)}";
+                                    downloadUrl = $"{PocketMC.Infrastructure.Configuration.AppConfig.ProviderCurseForgeCdn}/files/{part1}/{part2:D3}/{Uri.EscapeDataString(fileName)}";
                                 }
 
                                 if (!string.IsNullOrEmpty(downloadUrl))

@@ -79,6 +79,7 @@ provider_php_releases: "https://api.github.com/repos/pmmp/PHP-Binaries/releases"
 provider_adoptium_api: "https://api.adoptium.net/v3"                  # [Dynamic Cloud] Live-updates Adoptium OpenJDK API v3
 provider_modrinth_api: "https://api.modrinth.com/v2"                  # [Dynamic Cloud] Live-updates Modrinth API v2
 provider_curseforge_api: "https://api.curseforge.com/v1"              # [Dynamic Cloud] Live-updates CurseForge API v1
+provider_curseforge_cdn: "https://edge.forgecdn.net"                  # [Dynamic Cloud] Live-updates CurseForge file CDN
 provider_playit_api: "https://api.playit.gg"                          # [Dynamic Cloud] Live-updates Playit REST API endpoint
 provider_playit_status: "https://status.playit.gg/api/status?days=1" # [Dynamic Cloud] Live-updates Playit status feed
 provider_geyser_api: "https://download.geysermc.org/v2/projects"      # [Dynamic Cloud] Live-updates Geyser/Floodgate API

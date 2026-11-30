@@ -367,7 +367,7 @@ namespace PocketMC.Infrastructure.Marketplace
             
             if (string.IsNullOrWhiteSpace(downloadUrl) && fileId > 0 && !string.IsNullOrWhiteSpace(fileName))
             {
-                downloadUrl = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
+                downloadUrl = $"{PocketMC.Infrastructure.Configuration.AppConfig.ProviderCurseForgeCdn}/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
             }
 
             var v = new MarketplaceVersion
