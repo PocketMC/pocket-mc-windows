@@ -565,7 +565,15 @@ namespace PocketMC.Desktop.Features.Settings
                     cfg.AdvancedProperties[item.Key] = item.Value;
             }
 
-            Metadata.GeyserBedrockPort = int.TryParse(General.GeyserBedrockPort, out int gPort) ? gPort : 19132;
+            if (!ServerConfigurationService.TryValidateConfiguration(cfg, out string? validationError))
+            {
+                _dialogService.ShowMessage(L.T("Invalid Settings"), validationError!, DialogType.Error);
+                return;
+            }
+
+            Metadata.GeyserBedrockPort = int.TryParse(General.GeyserBedrockPort, out int gPort) && gPort is >= 1 and <= 65535
+                ? gPort
+                : 19132;
             Metadata.Name = General.InstanceName;
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;

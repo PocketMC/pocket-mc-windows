@@ -15,6 +15,74 @@ public sealed class ServerConfigurationServiceTests : IDisposable
     private readonly string _tempDirectory = Path.Combine(Path.GetTempPath(), "PocketMC.Tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void Load_WhenBooleanValuesAreUpperCase_TheyAreHonored()
+    {
+        var manager = CreateManager(out var registry, out _);
+        var service = new ServerConfigurationService(manager, Mock.Of<IGeyserDetector>());
+        var metadata = manager.CreateInstance("Bool Case Test", "");
+        string serverDir = registry.GetPath(metadata.Id)!;
+        File.WriteAllLines(
+            Path.Combine(serverDir, "server.properties"),
+            new[] { "pvp=TRUE", "allow-nether=TRUE", "online-mode=FALSE", "enable-command-block=TrUe" },
+            new UTF8Encoding(false));
+
+        var configuration = service.Load(metadata, serverDir);
+
+        Assert.True(configuration.Pvp);
+        Assert.True(configuration.AllowNether);
+        Assert.False(configuration.OnlineMode);
+        Assert.True(configuration.AllowCommandBlock);
+    }
+
+    [Fact]
+    public void TryValidateConfiguration_RejectsInvalidServerPortValues()
+    {
+        (string?, bool)[] ports =
+        {
+            ("25565", true),
+            ("1", true),
+            ("65535", true),
+            ("0", false),
+            ("99999", false),
+            ("abc", false),
+            ("", false),
+            (null, false)
+        };
+
+        foreach ((string? port, bool isValid) in ports)
+        {
+            var configuration = new ServerConfiguration { ServerPort = port ?? "", MaxPlayers = "20" };
+            bool ok = ServerConfigurationService.TryValidateConfiguration(configuration, out string? error);
+            Assert.True(ok == isValid, $"port '{port}' expected valid={isValid} (got {ok}), error={error}");
+        }
+    }
+
+    [Fact]
+    public void TryValidateConfiguration_RejectsInvalidMaxPlayersValues()
+    {
+        foreach (string maxPlayers in new[] { "abc", "-5", "" })
+        {
+            var configuration = new ServerConfiguration { ServerPort = "25565", MaxPlayers = maxPlayers };
+            Assert.False(ServerConfigurationService.TryValidateConfiguration(configuration, out string? error));
+            Assert.Contains("max players", error, StringComparison.OrdinalIgnoreCase);
+        }
+
+        var valid = new ServerConfiguration { ServerPort = "25565", MaxPlayers = "100" };
+        Assert.True(ServerConfigurationService.TryValidateConfiguration(valid, out _));
+    }
+
+    [Fact]
+    public void TryValidateConfiguration_RejectsInvalidBedrockPortWhenPresent()
+    {
+        var configuration = new ServerConfiguration { ServerPort = "19132", ServerPortV6 = "19133", MaxPlayers = "20" };
+        Assert.True(ServerConfigurationService.TryValidateConfiguration(configuration, out _));
+
+        configuration.ServerPortV6 = "0";
+        Assert.False(ServerConfigurationService.TryValidateConfiguration(configuration, out string? error));
+        Assert.Contains("ipv6", error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void Load_SeparatesCoreAndAdvancedServerProperties()
     {
         var manager = CreateManager(out var registry, out _);

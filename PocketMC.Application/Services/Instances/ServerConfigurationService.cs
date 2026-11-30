@@ -100,13 +100,13 @@ public sealed class ServerConfigurationService
             ServerIp = props.TryGetValue("server-ip", out var ip) ? ip : "",
             LevelType = props.TryGetValue("level-type", out var levelType) ? levelType : profile.DefaultLevelType,
             OnlineMode = TryGetBool(props, "online-mode"),
-            Pvp = props.TryGetValue("pvp", out var pvp) ? pvp == "true" : true,
+            Pvp = props.ContainsKey("pvp") ? TryGetBool(props, "pvp") : true,
             WhiteList = TryGetBool(props, "white-list") || TryGetBool(props, "allow-list"),
             Gamemode = props.TryGetValue("gamemode", out var gamemode) ? gamemode : "survival",
             Difficulty = props.TryGetValue("difficulty", out var difficulty) ? difficulty : "easy",
             AllowCommandBlock = TryGetBool(props, "enable-command-block"),
             AllowFlight = TryGetBool(props, "allow-flight"),
-            AllowNether = props.TryGetValue("allow-nether", out var allowNether) ? allowNether == "true" : true,
+            AllowNether = props.ContainsKey("allow-nether") ? TryGetBool(props, "allow-nether") : true,
             AllowCheats = TryGetBool(props, "allow-cheats"),
             TexturepackRequired = TryGetBool(props, "texturepack-required"),
             ForceGamemode = TryGetBool(props, "force-gamemode"),
@@ -297,6 +297,55 @@ public sealed class ServerConfigurationService
     }
 
     public static bool IsCoreProperty(string key) => CorePropertyKeys.Contains(key);
+
+    /// <summary>
+    /// Validates the user-editable numeric settings before they are persisted to
+    /// server.properties / metadata. Returns a human-readable message when a value is
+    /// out of range so callers can block the save and show it in a dialog.
+    /// </summary>
+    public static bool TryValidateConfiguration(ServerConfiguration configuration, out string? error)
+    {
+        error = null;
+        if (configuration == null)
+        {
+            error = "Configuration is empty.";
+            return false;
+        }
+
+        if (!TryParseValidPort(configuration.ServerPort, out int port))
+        {
+            error = "The server port must be a number between 1 and 65535.";
+            return false;
+        }
+
+        if (port < 1 || port > 65535)
+        {
+            error = "The server port must be between 1 and 65535.";
+            return false;
+        }
+
+        if (!int.TryParse(configuration.ServerPortV6, out int portV6) ||
+            portV6 < 1 || portV6 > 65535)
+        {
+            error = "The IPv6 server port must be a number between 1 and 65535.";
+            return false;
+        }
+
+        if (!int.TryParse(configuration.MaxPlayers, out int maxPlayers) ||
+            maxPlayers < 1 || maxPlayers > 32767)
+        {
+            error = "Max players must be a whole number between 1 and 32767.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryParseValidPort(string? raw, out int port)
+    {
+        port = 0;
+        return int.TryParse(raw, out port) && port is >= 1 and <= 65535;
+    }
 
     private static string GetPropertiesPath(string serverDir) =>
         Path.Combine(serverDir, ServerPropertiesFileName);
