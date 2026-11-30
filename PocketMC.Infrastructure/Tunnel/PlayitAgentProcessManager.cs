@@ -29,6 +29,9 @@ namespace PocketMC.Infrastructure.Tunnel
         private CancellationTokenSource? _readerCts;
         private bool _isDisposed;
 
+        /// <summary>Maximum size of the on-disk agent log; older content is truncated on start.</summary>
+        internal const long MaxAgentLogBytes = 2L * 1024 * 1024;
+
         public event Action<string>? OnOutputLineReceived;
         public event Action<string>? OnErrorLineReceived;
         public event Action<int>? OnProcessExited;
@@ -50,6 +53,10 @@ namespace PocketMC.Infrastructure.Tunnel
             string? logDir = Path.GetDirectoryName(logFilePath);
             if (!string.IsNullOrEmpty(logDir))
                 Directory.CreateDirectory(logDir);
+
+            // Keep the on-disk agent log bounded: an agent that runs for days would otherwise
+            // grow playit-agent.log without limit.
+            RotateAgentLogIfLarge(logFilePath);
 
             _logWriter?.Dispose();
             _logWriter = new StreamWriter(logFilePath, append: true, encoding: Encoding.UTF8) { AutoFlush = true };
@@ -156,6 +163,39 @@ namespace PocketMC.Infrastructure.Tunnel
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Failed to write line to playit.exe agent log file.");
+            }
+        }
+
+        /// <summary>
+        /// Truncates the on-disk agent log to the most recent content when it grows beyond
+        /// <see cref="MaxAgentLogBytes"/>, so an agent that runs for days cannot grow
+        /// playit-agent.log without bound. Best-effort: a locked/unreadable log is left
+        /// untouched rather than blocking agent startup.
+        /// </summary>
+        internal static void RotateAgentLogIfLarge(string logPath)
+        {
+            try
+            {
+                if (!File.Exists(logPath))
+                {
+                    return;
+                }
+
+                var info = new FileInfo(logPath);
+                if (info.Length <= MaxAgentLogBytes)
+                {
+                    return;
+                }
+
+                // Keep the newest lines (enough to stay under the cap) and rewrite the file.
+                IReadOnlyList<string> recent = PocketMC.Domain.Storage.LogTailReader.ReadTailLines(logPath, 2000);
+                string rejoined = string.Join(Environment.NewLine, recent);
+                PocketMC.Domain.Storage.FileUtils.AtomicWriteAllText(logPath, rejoined + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                // Rotation is best-effort; never block agent startup on a log-rotation failure.
+                Debug.WriteLine($"PocketMC Playit agent log rotation failed for {logPath}: {ex.Message}");
             }
         }
 
