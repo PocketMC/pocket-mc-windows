@@ -278,10 +278,16 @@ public partial class App : System.Windows.Application
 
                         var settingsManager = Services.GetRequiredService<PocketMC.Infrastructure.Configuration.SettingsManager>();
 
-                        applicationState.Settings.DiscordUserId = userId;
-                        applicationState.Settings.DiscordApiUrl = apiUrl;
-                        applicationState.Settings.DiscordApiKey = apiKey;
-                        settingsManager.Save(applicationState.Settings);
+                        // Persist against the current on-disk file so no concurrently-written
+                        // settings are clobbered, then refresh the in-memory shared object.
+                        AppSettings updated = settingsManager.Update(s =>
+                        {
+                            s.DiscordUserId = userId;
+                            s.DiscordApiUrl = apiUrl;
+                            s.DiscordApiKey = apiKey;
+                            return s;
+                        });
+                        applicationState.ApplySettings(updated);
 
                         AppDialog.ShowInfo(L.T("Discord Linked"), L.T("PocketMC has been successfully linked to your Discord account!"));
 

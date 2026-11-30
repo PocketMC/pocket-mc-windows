@@ -123,7 +123,13 @@ discord_api_urls:
     [Fact]
     public async Task RefreshRemoteConfigAsync_WhenOnline_UpdatesLinksAndReturnsTrue()
     {
+        // A valid remote document carries the application identity block plus https URLs — the
+        // same shape as the repository's pocketmc.yml.
         string mockYaml = @"
+app_name: ""PocketMC""
+app_title: ""PocketMC""
+app_id: ""PocketMC""
+version: 9.9.9
 link_discord: ""https://discord.gg/new-updated-link""
 link_youtube: ""https://youtube.com/@updated""
 ";
@@ -138,6 +144,31 @@ link_youtube: ""https://youtube.com/@updated""
         Assert.True(result);
         Assert.Equal("https://discord.gg/new-updated-link", AppConfig.LinkDiscord);
         Assert.Equal("https://youtube.com/@updated", AppConfig.LinkYouTube);
+
+        // Cleanup: reset to embedded baseline
+        AppConfig.LoadEmbeddedConfig();
+    }
+
+    [Fact]
+    public async Task RefreshRemoteConfigAsync_WhenOnline_ButFragmentWithoutIdentityBlock_RejectsAndReturnsFalse()
+    {
+        // Regression guard: a body that merely contains link_ keys (the observed field clobber)
+        // must be rejected instead of overwriting the cached configuration.
+        string fragmentYaml = @"
+link_discord: ""https://discord.gg/new-updated-link""
+link_youtube: ""https://youtube.com/@updated""
+";
+        string cachedDiscordBefore = AppConfig.LinkDiscord;
+        var handler = new FakeHttpMessageHandler(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(fragmentYaml)
+        });
+
+        using var client = new HttpClient(handler);
+        bool result = await AppConfig.RefreshRemoteConfigAsync(client);
+
+        Assert.False(result);
+        Assert.Equal(cachedDiscordBefore, AppConfig.LinkDiscord);
 
         // Cleanup: reset to embedded baseline
         AppConfig.LoadEmbeddedConfig();

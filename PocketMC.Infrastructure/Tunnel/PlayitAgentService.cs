@@ -382,37 +382,39 @@ namespace PocketMC.Infrastructure.Tunnel
             var partner = _applicationState.Settings.PlayitPartnerConnection;
             if (partner == null || string.IsNullOrWhiteSpace(partner.AgentId) || partner.AgentId != agentId)
             {
-                var settings = _settingsManager.Load();
-                settings.PlayitPartnerConnection ??= new PlayitPartnerConnection();
-                settings.PlayitPartnerConnection.AgentId = agentId;
-                if (string.IsNullOrWhiteSpace(settings.PlayitPartnerConnection.AgentVersion))
+                AppSettings updated = _settingsManager.Update(s =>
                 {
-                    settings.PlayitPartnerConnection.AgentVersion = PlayitRuntimeManifest.TargetVersion;
-                }
-                _settingsManager.Save(settings);
-                _applicationState.ApplySettings(settings);
+                    s.PlayitPartnerConnection ??= new PlayitPartnerConnection();
+                    s.PlayitPartnerConnection.AgentId = agentId;
+                    if (string.IsNullOrWhiteSpace(s.PlayitPartnerConnection.AgentVersion))
+                    {
+                        s.PlayitPartnerConnection.AgentVersion = PlayitRuntimeManifest.TargetVersion;
+                    }
+                    return s;
+                });
+                _applicationState.ApplySettings(updated);
                 _logger.LogInformation("Updated Playit Agent ID from runtime log: {AgentId}", agentId);
             }
         }
 
         private void SyncAgentVersionIfChanged(string version)
         {
-            var settings = _settingsManager.Load();
-            bool changed = false;
-            if (settings.PlayitVersion != version)
-            {
-                settings.PlayitVersion = version;
-                changed = true;
-            }
-            if (settings.PlayitPartnerConnection != null && settings.PlayitPartnerConnection.AgentVersion != version)
-            {
-                settings.PlayitPartnerConnection.AgentVersion = version;
-                changed = true;
-            }
+            AppSettings current = _settingsManager.Load();
+            bool changed = current.PlayitVersion != version
+                || current.PlayitPartnerConnection?.AgentVersion != version;
             if (changed)
             {
-                _settingsManager.Save(settings);
-                _applicationState.ApplySettings(settings);
+                AppSettings updated = _settingsManager.Update(s =>
+                {
+                    s.PlayitVersion = version;
+                    if (s.PlayitPartnerConnection?.AgentVersion != version)
+                    {
+                        s.PlayitPartnerConnection ??= new PlayitPartnerConnection();
+                        s.PlayitPartnerConnection.AgentVersion = version;
+                    }
+                    return s;
+                });
+                _applicationState.ApplySettings(updated);
                 _logger.LogInformation("Updated Playit Agent version in settings: {Version}", version);
             }
         }

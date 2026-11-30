@@ -169,11 +169,13 @@ namespace PocketMC.Desktop.Features.Shell
 
             try
             {
-                var settings = _settingsManager.Load();
-                settings.AppRootPath = rootPath;
+                AppSettings settings = _settingsManager.Update(s =>
+                {
+                    s.AppRootPath = rootPath;
+                    return s;
+                });
 
                 Directory.CreateDirectory(rootPath);
-                _settingsManager.Save(settings);
                 ContinueStartupFlow(settings);
             }
             catch (Exception ex)
@@ -235,9 +237,11 @@ namespace PocketMC.Desktop.Features.Shell
 
             if (!settings.HasCompletedFirstLaunch)
             {
-                settings = _settingsManager.Load();
-                settings.HasCompletedFirstLaunch = true;
-                _settingsManager.Save(settings);
+                settings = _settingsManager.Update(s =>
+                {
+                    s.HasCompletedFirstLaunch = true;
+                    return s;
+                });
                 _applicationState.ApplySettings(settings);
             }
             else
@@ -305,8 +309,11 @@ namespace PocketMC.Desktop.Features.Shell
                 return;
             }
 
-            settings.HasCompletedFirstLaunch = true;
-            _settingsManager.Save(settings);
+            settings = _settingsManager.Update(s =>
+            {
+                s.HasCompletedFirstLaunch = true;
+                return s;
+            });
             _applicationState.ApplySettings(settings);
             _host.NavigateToDashboard();
         }

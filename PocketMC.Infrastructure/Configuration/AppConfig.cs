@@ -24,6 +24,60 @@ namespace PocketMC.Infrastructure.Configuration
         /// </summary>
         public const string RemoteConfigUrl = "https://api.github.com/repos/PocketMC/pocket-mc-windows/contents/pocketmc.yml?ref=master";
 
+        /// <summary>Hard cap for a remote/cached pocketmc.yml document; anything larger is rejected.</summary>
+        public const int MaxRemoteConfigYamlLength = 64 * 1024;
+
+        /// <summary>
+        /// Structural + scheme guard for remote (and locally cached) pocketmc.yml documents.
+        /// A valid document is a full YAML config carrying the application identity block
+        /// (app_name + version) and https-only URL values. Fragments, junk, or malformed
+        /// bodies are rejected so they can never clobber the embedded baseline or the local cache.
+        /// </summary>
+        public static bool TryValidateRemoteConfigYaml(string? yaml, out string? rejectionReason)
+        {
+            rejectionReason = null;
+
+            if (string.IsNullOrWhiteSpace(yaml))
+            {
+                rejectionReason = "Document is empty.";
+                return false;
+            }
+
+            if (yaml.Length > MaxRemoteConfigYamlLength)
+            {
+                rejectionReason = $"Document exceeds the {MaxRemoteConfigYamlLength}-byte limit.";
+                return false;
+            }
+
+            if (!yaml.Contains("app_name:", StringComparison.Ordinal) ||
+                !yaml.Contains("version:", StringComparison.Ordinal))
+            {
+                rejectionReason = "Document is missing the application identity block (app_name/version).";
+                return false;
+            }
+
+            foreach (string url in ExtractUrlValues(yaml))
+            {
+                if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    rejectionReason = $"Non-https URL detected: {url}";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static IEnumerable<string> ExtractUrlValues(string yaml)
+        {
+            // Quoted values (key: "https://...") and list items ("-\n  https://..." / "- "https://...").
+            var pattern = new Regex("\"(https?://[^\"]+)\"|-\\s*'?(https?://[^\\s\"']+)");
+            foreach (Match match in pattern.Matches(yaml))
+            {
+                yield return match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+            }
+        }
+
         private static readonly object _configLock = new();
 
         public static IReadOnlyList<string> AuthProxies { get; private set; } = new List<string>
@@ -184,7 +238,15 @@ namespace PocketMC.Infrastructure.Configuration
                 if (File.Exists(configPath))
                 {
                     string content = File.ReadAllText(configPath);
-                    ParseYamlContent(content, preserveLocalVersion: true);
+                    if (TryValidateRemoteConfigYaml(content, out string? rejection))
+                    {
+                        ParseYamlContent(content, preserveLocalVersion: true);
+                    }
+                    else
+                    {
+                        // A corrupted/junk cache must never override the embedded baseline.
+                        Debug.WriteLine($"PocketMC local config {configPath} was rejected ({rejection}); using embedded configuration.");
+                    }
                 }
             }
             catch (Exception ex)
@@ -491,7 +553,7 @@ namespace PocketMC.Infrastructure.Configuration
                 if (response.IsSuccessStatusCode)
                 {
                     string yaml = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(yaml) && (yaml.Contains("link_") || yaml.Contains("provider_") || yaml.Contains("app_") || yaml.Contains("version")))
+                    if (TryValidateRemoteConfigYaml(yaml, out string? rejection))
                     {
                         ParseYamlContent(yaml, preserveLocalVersion: true);
 
