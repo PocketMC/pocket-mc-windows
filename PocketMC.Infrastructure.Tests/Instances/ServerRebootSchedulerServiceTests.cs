@@ -365,4 +365,89 @@ public class ServerRebootSchedulerServiceTests : IDisposable
         DateTime expectedLocal = DateTime.Today.AddHours(4);
         Assert.Equal(expectedLocal.ToUniversalTime(), nextReboot.Value);
     }
+
+    // Regression: a scheduled reboot that stops the server used to fire the Stopping/Stopped
+    // state events back into the scheduler's own state handler, which aborted the in-flight
+    // reboot and canceled the token RestartAsync was waiting on — leaving the server stopped
+    // and never restarting it ("auto restart just shuts the server down").
+    [Theory]
+    [InlineData(ServerState.Stopping, true, false)] // the reboot's own stop must NOT cancel the reboot
+    [InlineData(ServerState.Stopped, true, false)]  // ...nor its own stop completion
+    [InlineData(ServerState.Crashed, true, false)]   // a crash during the reboot window is owned by the in-flight task
+    [InlineData(ServerState.Online, true, false)]
+    [InlineData(ServerState.Stopping, false, true)]   // no in-flight reboot: a user stop must still abort pending reboots
+    [InlineData(ServerState.Stopped, false, true)]
+    [InlineData(ServerState.Crashed, false, true)]
+    [InlineData(ServerState.Online, false, false)]
+    public void ShouldAbortOnStateChange_NeverAbortsTheRebootThatCausedTheEvent(
+        ServerState state, bool rebootInFlight, bool expectedAbort)
+    {
+        Assert.Equal(expectedAbort, ServerRebootSchedulerService.ShouldAbortOnStateChange(state, rebootInFlight));
+    }
+
+    // End-to-end regression for the ticket scenario: the reboot's own stop fires Stopping and
+    // Stopped back into the scheduler's state handler. In the buggy code the handler aborted the
+    // in-flight reboot (canceling the token RestartAsync checks after the stop), so the start was
+    // skipped and the server stayed down. The mock below faithfully mirrors RestartAsync's
+    // post-stop cancellation check, so the recorded flag catches the original bug.
+    [Fact]
+    public async Task ScheduledReboot_StopEventsFromRestart_DoesNotCancelTheRestart()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata meta = workspace.CreateInstance("bedrock-restart");
+        Guid instanceId = meta.Id;
+
+        var lifecycleMock = new Mock<IServerLifecycleService>();
+        var processMock = new Mock<IServerProcess>();
+        processMock.Setup(p => p.State).Returns(ServerState.Online);
+
+        bool tokenCanceledAtPostStopCheck = false;
+        lifecycleMock
+            .Setup(l => l.RestartAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Callback<Guid, CancellationToken>((id, token) =>
+            {
+                // Mirrors ServerProcess.StopAsync: the stop state events are raised while the
+                // restart task is executing (synchronously), before the post-stop token check.
+                lifecycleMock.Raise(l => l.OnInstanceStateChanged += null, instanceId, ServerState.Stopping);
+                lifecycleMock.Raise(l => l.OnInstanceStateChanged += null, instanceId, ServerState.Stopped);
+                // This is the exact check ServerLifecycleService.RestartAsync performs after
+                // StopAsync (before StartAsync): a canceled token here means the server is left
+                // stopped — the reported bug.
+                tokenCanceledAtPostStopCheck = token.IsCancellationRequested;
+            })
+            .Returns(Task.CompletedTask);
+
+        lifecycleMock.Setup(l => l.IsRunning(instanceId)).Returns(true);
+        lifecycleMock.Setup(l => l.IsWaitingToRestart(instanceId)).Returns(false);
+        lifecycleMock.Setup(l => l.GetProcess(instanceId)).Returns(processMock.Object);
+        lifecycleMock.Setup(l => l.GetSessionStartTime(instanceId)).Returns(DateTime.UtcNow.AddHours(-2));
+
+        var service = new ServerRebootSchedulerService(
+            workspace.AppState,
+            workspace.Registry,
+            workspace.InstanceManager,
+            lifecycleMock.Object,
+            new Mock<INotificationService>().Object,
+            NullLogger<ServerRebootSchedulerService>.Instance);
+
+        meta.EnableScheduledReboot = true;
+        meta.ScheduledRebootMode = "Interval";
+        meta.ScheduledRebootIntervalHours = 1;
+        meta.LastScheduledRebootTime = DateTime.UtcNow.AddHours(-2); // 1h interval, 2h elapsed -> due
+        meta.ScheduledRebootWarning = false;
+        meta.ScheduledRebootWarningSeconds = 0;
+        workspace.SaveMetadata(meta);
+
+        // Drive the private timer path exactly as production does (30s tick).
+        typeof(ServerRebootSchedulerService)
+            .GetMethod("OnTimerTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(service, new object?[] { null, null! });
+
+        await Task.Delay(500); // async void timer handler + Task.Run(reboot) settle
+
+        lifecycleMock.Verify(l => l.RestartAsync(instanceId, It.IsAny<CancellationToken>()), Times.Once);
+        Assert.False(tokenCanceledAtPostStopCheck,
+            "The Stopping/Stopped events the restart itself fires must not cancel the in-flight scheduled reboot.");
+        Assert.False(service.IsRebootPending(instanceId));
+    }
 }

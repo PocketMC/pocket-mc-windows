@@ -126,10 +126,35 @@ public class ServerRebootSchedulerService : IDisposable
 
     private void HandleInstanceStateChanged(Guid instanceId, ServerState state)
     {
-        if (state is ServerState.Stopping or ServerState.Stopped or ServerState.Crashed)
+        if (state is not (ServerState.Stopping or ServerState.Stopped or ServerState.Crashed))
         {
-            AbortScheduledReboot(instanceId);
+            return;
         }
+
+        // A reboot that is already in flight owns the state transitions of the stop it performs:
+        // RestartAsync stops the server, which synchronously fires Stopping/Stopped back into this
+        // very handler. Aborting here would cancel the token RestartAsync is waiting on, so it
+        // completes the stop and then skips the start — leaving the server down (the reported bug).
+        // External stops with no in-flight reboot are still abortable; the countdown loop's own
+        // IsRunning re-check already self-corrects a user-initiated stop mid-countdown.
+        bool rebootInFlight = _inFlightReboots.ContainsKey(instanceId);
+        if (!ShouldAbortOnStateChange(state, rebootInFlight))
+        {
+            return;
+        }
+
+        AbortScheduledReboot(instanceId);
+    }
+
+    /// <summary>
+    /// Decides whether a server state transition should abort a pending scheduled reboot.
+    /// Transitions caused by the reboot's own stop (i.e. a reboot is in flight) never abort, so the
+    /// restart actually happens; only external Stopping/Stopped/Crashed with nothing in flight do.
+    /// </summary>
+    public static bool ShouldAbortOnStateChange(ServerState state, bool rebootInFlight)
+    {
+        bool isStoppingTransition = state is ServerState.Stopping or ServerState.Stopped or ServerState.Crashed;
+        return isStoppingTransition && !rebootInFlight;
     }
 
     private async void OnTimerTick(object? sender, ElapsedEventArgs e)
