@@ -101,8 +101,13 @@ public sealed class RemoteControlCoordinator
 
         // Publishing the dashboard over an internet-facing tunnel with authentication disabled
         // would hand out an unauthenticated remote admin console. Only the public tunnel is
-        // refused in that case - the dashboard host itself is always started, because it binds
-        // to the LAN and stays locally reachable even when the public tunnel is blocked.
+        // refused in that case - the dashboard host itself is always started:
+        //  - in public access modes it binds to 127.0.0.1 (loopback only, nothing exposed), and
+        //  - it is safe to run while only the (refused) internet tunnel is withheld.
+        // The public tunnel can only ever be started from this one guarded path
+        // (the host itself only queries tunnel status, never starts it), so refusing the tunnel
+        // here is airtight. Note: refusing the HOST too would break LAN/loopback dashboard
+        // access for no-auth public-mode users - the regression this layout prevents.
         bool publicTunnelWithoutAuth =
             !remoteSettings.RequireAuthentication &&
             remoteSettings.AccessMode != RemoteAccessMode.LanOnly;
