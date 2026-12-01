@@ -99,18 +99,23 @@ public sealed class RemoteControlCoordinator
             return RemoteTunnelStartResult.Failed("Remote Control is disabled.");
         }
 
-        // Refuse to publish the dashboard over a public (internet-facing) tunnel while
-        // authentication is disabled — that would hand out an unauthenticated remote
-        // admin console. LAN-only access stays allowed (the host binds to the LAN).
-        if (!remoteSettings.RequireAuthentication &&
-            remoteSettings.AccessMode != RemoteAccessMode.LanOnly)
-        {
-            return RemoteTunnelStartResult.Failed(
-                "Remote Control cannot be exposed through a public tunnel while authentication is disabled. " +
-                "Enable authentication, or switch access mode to LAN-only.");
-        }
+        // Publishing the dashboard over an internet-facing tunnel with authentication disabled
+        // would hand out an unauthenticated remote admin console. Only the public tunnel is
+        // refused in that case - the dashboard host itself is always started, because it binds
+        // to the LAN and stays locally reachable even when the public tunnel is blocked.
+        bool publicTunnelWithoutAuth =
+            !remoteSettings.RequireAuthentication &&
+            remoteSettings.AccessMode != RemoteAccessMode.LanOnly;
 
         await _dashboardHost.StartAsync(cancellationToken);
+
+        if (publicTunnelWithoutAuth)
+        {
+            return RemoteTunnelStartResult.Failed(
+                "Remote Control is running on the LAN only. The public tunnel was not started " +
+                "because authentication is disabled. Enable authentication to expose it over the internet.");
+        }
+
         var result = await _tunnelManager.StartAsync(cancellationToken);
 
         if (result.Success && !string.IsNullOrEmpty(result.PublicUrl))

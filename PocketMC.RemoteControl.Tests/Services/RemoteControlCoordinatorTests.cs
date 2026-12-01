@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+using Microsoft.Extensions.Logging.Abstractions;
 using PocketMC.RemoteControl.Services;
 using PocketMC.Domain.Models;
 using PocketMC.Infrastructure.Configuration;
@@ -44,32 +47,62 @@ public sealed class RemoteControlCoordinatorTests
         }
     }
 
+    // Regression (ticket "remote host not even starting"): a security guard once refused the
+    // WHOLE StartTunnelAsync flow when authentication was off, so the dashboard host - which
+    // binds to the LAN and is safe without auth - never started, and only the LAN IP remained
+    // in the UI. The host must ALWAYS start; only the public tunnel is refused.
     [Fact]
-    public async Task StartTunnelAsync_WithoutAuthentication_RefusesToExposeTheDashboardOverAPublicTunnel()
+    public async Task StartTunnelAsync_WithoutAuthentication_StartsTheHostButRefusesThePublicTunnel()
     {
         var appState = new ApplicationState();
+        appState.Settings.AppRootPath = Path.Combine(Path.GetTempPath(), "PocketMC.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(appState.Settings.AppRootPath);
         appState.Settings.RemoteControl.Enabled = true;
         appState.Settings.RemoteControl.RequireAuthentication = false;
-        appState.Settings.RemoteControl.AccessMode = PocketMC.Domain.Models.RemoteAccessMode.CloudflaredQuickTunnel;
+        appState.Settings.RemoteControl.AccessMode = RemoteAccessMode.CloudflaredQuickTunnel;
         appState.Settings.RemoteControl.TunnelProviderId = "cloudflared-quick";
+        using var portListener = new TcpListener(IPAddress.Loopback, 0);
+        portListener.Start();
+        appState.Settings.RemoteControl.Port = ((IPEndPoint)portListener.LocalEndpoint).Port;
+        portListener.Stop();
 
         string tempFile = Path.GetTempFileName();
+        RemoteDashboardHost? host = null;
         try
         {
             var settingsManager = new SettingsManager(tempFile);
-            // Host/tunnel dependencies are null on purpose: the guard must reject the
-            // request before any public tunnel or dashboard work is attempted.
+            var paths = new InstancePathService(appState);
+            var registry = new InstanceRegistry(paths, NullLogger<InstanceRegistry>.Instance);
+            var manager = new InstanceManager(registry, paths, appState, Mock.Of<IAssetProvider>(), NullLogger<InstanceManager>.Instance, Mock.Of<IServiceProvider>());
+            var detector = new PocketMC.Infrastructure.Instances.GeyserDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService());
+            var lifecycle = new Mock<IServerLifecycleService>();
+            var address = new PocketMC.RemoteControl.Services.LocalNetworkAddressService();
+            var tunnelManager = new RemoteTunnelManager(appState, Array.Empty<IRemoteTunnelProvider>());
+            host = new RemoteDashboardHost(appState,
+                new RemoteStatusService(registry, lifecycle.Object, null!, address, appState, null!, detector),
+                new RemoteInstanceControlService(registry, lifecycle.Object),
+                new RemotePlayerActionService(appState, registry, lifecycle.Object, new RemoteAuditLogService()),
+                new RemoteConsoleWebSocketHandler(lifecycle.Object), new RemoteAuditLogService(), new RemoteRequestLimiter(), lifecycle.Object,
+                tunnelManager, address, new RemoteAuthenticationService(), NullLogger<RemoteDashboardHost>.Instance,
+                registry, new ServerConfigurationService(manager, detector));
+
             var coordinator = new RemoteControlCoordinator(
-                appState, settingsManager, null!, null!, null!, null!);
+                appState, settingsManager, host, tunnelManager, address, null!);
 
             RemoteTunnelStartResult result = await coordinator.StartTunnelAsync();
 
+            // The public tunnel is refused (auth is off) ...
             Assert.False(result.Success);
-            Assert.NotNull(result.ErrorMessage);
-            Assert.Contains("auth", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("authentication", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+            // ... but the dashboard host itself must be running and LAN-reachable.
+            Assert.True(host.IsRunning, "The dashboard host must start even when the public tunnel is refused.");
         }
         finally
         {
+            if (host is { } runningHost && runningHost.IsRunning)
+            {
+                await runningHost.StopAsync();
+            }
             if (File.Exists(tempFile))
             {
                 File.Delete(tempFile);
@@ -81,32 +114,53 @@ public sealed class RemoteControlCoordinatorTests
     public async Task StartTunnelAsync_WithoutAuthentication_AllowsLanOnlyAccessMode()
     {
         var appState = new ApplicationState();
+        appState.Settings.AppRootPath = Path.Combine(Path.GetTempPath(), "PocketMC.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(appState.Settings.AppRootPath);
         appState.Settings.RemoteControl.Enabled = true;
         appState.Settings.RemoteControl.RequireAuthentication = false;
-        appState.Settings.RemoteControl.AccessMode = PocketMC.Domain.Models.RemoteAccessMode.LanOnly;
-        appState.Settings.RemoteControl.TunnelProviderId = "none";
+        appState.Settings.RemoteControl.AccessMode = RemoteAccessMode.LanOnly;
+        using var portListener = new TcpListener(IPAddress.Loopback, 0);
+        portListener.Start();
+        appState.Settings.RemoteControl.Port = ((IPEndPoint)portListener.LocalEndpoint).Port;
+        portListener.Stop();
 
         string tempFile = Path.GetTempFileName();
+        RemoteDashboardHost? host = null;
         try
         {
             var settingsManager = new SettingsManager(tempFile);
-            var coordinator = new RemoteControlCoordinator(
-                appState, settingsManager, null!, null!, null!, null!);
+            var paths = new InstancePathService(appState);
+            var registry = new InstanceRegistry(paths, NullLogger<InstanceRegistry>.Instance);
+            var manager = new InstanceManager(registry, paths, appState, Mock.Of<IAssetProvider>(), NullLogger<InstanceManager>.Instance, Mock.Of<IServiceProvider>());
+            var detector = new PocketMC.Infrastructure.Instances.GeyserDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService());
+            var lifecycle = new Mock<IServerLifecycleService>();
+            var address = new PocketMC.RemoteControl.Services.LocalNetworkAddressService();
+            var tunnelManager = new RemoteTunnelManager(appState, Array.Empty<IRemoteTunnelProvider>());
+            host = new RemoteDashboardHost(appState,
+                new RemoteStatusService(registry, lifecycle.Object, null!, address, appState, null!, detector),
+                new RemoteInstanceControlService(registry, lifecycle.Object),
+                new RemotePlayerActionService(appState, registry, lifecycle.Object, new RemoteAuditLogService()),
+                new RemoteConsoleWebSocketHandler(lifecycle.Object), new RemoteAuditLogService(), new RemoteRequestLimiter(), lifecycle.Object,
+                tunnelManager, address, new RemoteAuthenticationService(), NullLogger<RemoteDashboardHost>.Instance,
+                registry, new ServerConfigurationService(manager, detector));
 
-            // The no-auth guard must NOT apply to the LAN-only mode. With a null host the
-            // call fails with a different error (NRE), which proves the guard was passed.
-            try
-            {
-                await coordinator.StartTunnelAsync();
-                Assert.Fail("Expected the null host to surface a failure after the guard passed.");
-            }
-            catch (Exception ex)
-            {
-                Assert.DoesNotContain("auth", ex.Message, StringComparison.OrdinalIgnoreCase);
-            }
+            var coordinator = new RemoteControlCoordinator(
+                appState, settingsManager, host, tunnelManager, address, null!);
+
+            RemoteTunnelStartResult result = await coordinator.StartTunnelAsync();
+
+            // LAN-only mode: no auth guard applies at all. The host is up; with an empty
+            // provider set the tunnel manager reports "provider not available", which proves
+            // the flow reached it (the auth refusal message would have been different).
+            Assert.True(host.IsRunning);
+            Assert.DoesNotContain("authentication", result.ErrorMessage ?? string.Empty, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
+            if (host is { } runningHost && runningHost.IsRunning)
+            {
+                await runningHost.StopAsync();
+            }
             if (File.Exists(tempFile))
             {
                 File.Delete(tempFile);
