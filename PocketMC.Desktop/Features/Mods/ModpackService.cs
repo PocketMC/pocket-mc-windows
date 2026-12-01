@@ -261,7 +261,7 @@ namespace PocketMC.Desktop.Features.Mods
                                             uiTask.ProgressValue = p.Percentage;
                                         }
                                     });
-                                    await _downloader.DownloadFileAsync(mod.DownloadUrl, dest, null, null, progressHandler, ct);
+                                    await _downloader.DownloadFileAsync(mod.DownloadUrl, dest, mod.Hash, mod.HashType, progressHandler, ct);
                                     
                                     // Verify Modrinth SHA-512 Hash
                                     if (!string.IsNullOrEmpty(mod.HashSha512) && File.Exists(dest))
@@ -557,6 +557,17 @@ namespace PocketMC.Desktop.Features.Mods
                                 string? downloadUrl = response?["data"]?["downloadUrl"]?.ToString();
                                 string? fileName = response?["data"]?["fileName"]?.ToString();
 
+                                // Integrity hash (strongest supported digest) so the downloaded
+                                // file is verified before it is executed/installed — a tampered
+                                // CDN object is rejected instead of silently installed.
+                                string? resolvedHash = null;
+                                string? resolvedHashType = null;
+                                if (response is { } data && PocketMC.Application.Services.Mods.ModpackFileHash.SelectPreferred(data, out string? h, out string? ht))
+                                {
+                                    resolvedHash = h;
+                                    resolvedHashType = ht;
+                                }
+
                                 if (string.IsNullOrEmpty(downloadUrl) && !string.IsNullOrEmpty(fileName) && long.TryParse(fileId, out long idVal))
                                 {
                                     long part1 = idVal / 1000;
@@ -572,6 +583,8 @@ namespace PocketMC.Desktop.Features.Mods
                                     }
 
                                     mod.DownloadUrl = downloadUrl;
+                                    mod.Hash = resolvedHash;
+                                    mod.HashType = resolvedHashType;
                                     if (!string.IsNullOrEmpty(fileName))
                                     {
                                         mod.Name = fileName;

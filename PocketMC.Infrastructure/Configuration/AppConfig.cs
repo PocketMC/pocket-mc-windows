@@ -71,6 +71,46 @@ namespace PocketMC.Infrastructure.Configuration
             return true;
         }
 
+        /// <summary>
+        /// A provider/endpoint URL parsed from pocketmc.yml is only accepted when it is a
+        /// well-formed https URL with a real host and no embedded userinfo. Defense in depth
+        /// for the download-redirect fields: a tampered-but-valid document that passes the
+        /// doc-level "no http://" check could still smuggle in <c>https://user@evil.com/</c>
+        /// (userinfo) or a host-less <c>https://</c>; those would otherwise redirect
+        /// downloads/API calls.
+        /// </summary>
+        public static bool IsTrustedConfigUrl(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            // Download-mirror tunnel entries are templates like "https://ghfast.top/{url}".
+            // Substitute the placeholder with a literal path so the host is what we validate,
+            // matching how DownloadMirrorService treats these templates.
+            string candidate = value.Trim().Replace("{url}", "path", StringComparison.OrdinalIgnoreCase);
+
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri))
+            {
+                return false;
+            }
+
+            return uri.Scheme == Uri.UriSchemeHttps &&
+                   !string.IsNullOrWhiteSpace(uri.Host) &&
+                   string.IsNullOrEmpty(uri.UserInfo);
+        }
+
+        /// <summary>
+        /// Returns the parsed URL value when it is trusted, else null so callers retain the
+        /// built-in default. Used to gate provider/endpoint/binary-URL fields.
+        /// </summary>
+        private static string? TrustedUrl(string? raw)
+        {
+            string? value = raw?.Trim();
+            return IsTrustedConfigUrl(value) ? value : null;
+        }
+
         private static readonly object _configLock = new();
 
         public static IReadOnlyList<string> AuthProxies { get; private set; } = new List<string>
@@ -431,89 +471,108 @@ namespace PocketMC.Infrastructure.Configuration
                             if (playitAgentsMatch.Success) LinkPlayitAgents = playitAgentsMatch.Groups[1].Value;
 
                             var pMojangManifest = Regex.Match(trimmed, @"provider_mojang_manifest:\s*""?([^""\r\n]+)""?");
-                            if (pMojangManifest.Success) ProviderMojangManifest = pMojangManifest.Groups[1].Value;
+                            if (pMojangManifest.Success) ProviderMojangManifest = TrustedUrl(pMojangManifest.Groups[1].Value) ?? ProviderMojangManifest;
 
                             var pMojangProfiles = Regex.Match(trimmed, @"provider_mojang_profiles:\s*""?([^""\r\n]+)""?");
-                            if (pMojangProfiles.Success) ProviderMojangProfiles = pMojangProfiles.Groups[1].Value;
+                            if (pMojangProfiles.Success) ProviderMojangProfiles = TrustedUrl(pMojangProfiles.Groups[1].Value) ?? ProviderMojangProfiles;
 
                             var pPaperMc = Regex.Match(trimmed, @"provider_papermc_api:\s*""?([^""\r\n]+)""?");
-                            if (pPaperMc.Success) ProviderPaperMcApi = pPaperMc.Groups[1].Value;
+                            if (pPaperMc.Success) ProviderPaperMcApi = TrustedUrl(pPaperMc.Groups[1].Value) ?? ProviderPaperMcApi;
 
                             var pPurpur = Regex.Match(trimmed, @"provider_purpur_api:\s*""?([^""\r\n]+)""?");
-                            if (pPurpur.Success) ProviderPurpurApi = pPurpur.Groups[1].Value;
+                            if (pPurpur.Success) ProviderPurpurApi = TrustedUrl(pPurpur.Groups[1].Value) ?? ProviderPurpurApi;
 
                             var pFabricMeta = Regex.Match(trimmed, @"provider_fabric_meta:\s*""?([^""\r\n]+)""?");
-                            if (pFabricMeta.Success) ProviderFabricMeta = pFabricMeta.Groups[1].Value;
+                            if (pFabricMeta.Success) ProviderFabricMeta = TrustedUrl(pFabricMeta.Groups[1].Value) ?? ProviderFabricMeta;
 
                             var pForgeMeta = Regex.Match(trimmed, @"provider_forge_meta:\s*""?([^""\r\n]+)""?");
-                            if (pForgeMeta.Success) ProviderForgeMeta = pForgeMeta.Groups[1].Value;
+                            if (pForgeMeta.Success) ProviderForgeMeta = TrustedUrl(pForgeMeta.Groups[1].Value) ?? ProviderForgeMeta;
 
                             var pForgePromos = Regex.Match(trimmed, @"provider_forge_promotions:\s*""?([^""\r\n]+)""?");
-                            if (pForgePromos.Success) ProviderForgePromotions = pForgePromos.Groups[1].Value;
+                            if (pForgePromos.Success) ProviderForgePromotions = TrustedUrl(pForgePromos.Groups[1].Value) ?? ProviderForgePromotions;
 
                             var pForgeMaven = Regex.Match(trimmed, @"provider_forge_maven:\s*""?([^""\r\n]+)""?");
-                            if (pForgeMaven.Success) ProviderForgeMaven = pForgeMaven.Groups[1].Value;
+                            if (pForgeMaven.Success) ProviderForgeMaven = TrustedUrl(pForgeMaven.Groups[1].Value) ?? ProviderForgeMaven;
 
                             var pNeoForgeMeta = Regex.Match(trimmed, @"provider_neoforge_meta:\s*""?([^""\r\n]+)""?");
-                            if (pNeoForgeMeta.Success) ProviderNeoForgeMeta = pNeoForgeMeta.Groups[1].Value;
+                            if (pNeoForgeMeta.Success) ProviderNeoForgeMeta = TrustedUrl(pNeoForgeMeta.Groups[1].Value) ?? ProviderNeoForgeMeta;
 
                             var pNeoForgeMaven = Regex.Match(trimmed, @"provider_neoforge_maven:\s*""?([^""\r\n]+)""?");
-                            if (pNeoForgeMaven.Success) ProviderNeoForgeMaven = pNeoForgeMaven.Groups[1].Value;
+                            if (pNeoForgeMaven.Success) ProviderNeoForgeMaven = TrustedUrl(pNeoForgeMaven.Groups[1].Value) ?? ProviderNeoForgeMaven;
 
                             var pBedrock = Regex.Match(trimmed, @"provider_bedrock_kittizz:\s*""?([^""\r\n]+)""?");
-                            if (pBedrock.Success) ProviderBedrockKittizz = pBedrock.Groups[1].Value;
+                            if (pBedrock.Success) ProviderBedrockKittizz = TrustedUrl(pBedrock.Groups[1].Value) ?? ProviderBedrockKittizz;
 
                             var pPocketmine = Regex.Match(trimmed, @"provider_pocketmine_releases:\s*""?([^""\r\n]+)""?");
-                            if (pPocketmine.Success) ProviderPocketmineReleases = pPocketmine.Groups[1].Value;
+                            if (pPocketmine.Success) ProviderPocketmineReleases = TrustedUrl(pPocketmine.Groups[1].Value) ?? ProviderPocketmineReleases;
 
                             var pPhp = Regex.Match(trimmed, @"provider_php_releases:\s*""?([^""\r\n]+)""?");
-                            if (pPhp.Success) ProviderPhpReleases = pPhp.Groups[1].Value;
+                            if (pPhp.Success) ProviderPhpReleases = TrustedUrl(pPhp.Groups[1].Value) ?? ProviderPhpReleases;
 
                             var pAdoptium = Regex.Match(trimmed, @"provider_adoptium_api:\s*""?([^""\r\n]+)""?");
-                            if (pAdoptium.Success) ProviderAdoptiumApi = pAdoptium.Groups[1].Value;
+                            if (pAdoptium.Success) ProviderAdoptiumApi = TrustedUrl(pAdoptium.Groups[1].Value) ?? ProviderAdoptiumApi;
 
                             var pModrinth = Regex.Match(trimmed, @"provider_modrinth_api:\s*""?([^""\r\n]+)""?");
-                            if (pModrinth.Success) ProviderModrinthApi = pModrinth.Groups[1].Value;
+                            if (pModrinth.Success) ProviderModrinthApi = TrustedUrl(pModrinth.Groups[1].Value) ?? ProviderModrinthApi;
 
                             var pCurseForge = Regex.Match(trimmed, @"provider_curseforge_api:\s*""?([^""\r\n]+)""?");
-                            if (pCurseForge.Success) ProviderCurseForgeApi = pCurseForge.Groups[1].Value;
+                            if (pCurseForge.Success) ProviderCurseForgeApi = TrustedUrl(pCurseForge.Groups[1].Value) ?? ProviderCurseForgeApi;
 
                             var pCurseForgeCdn = Regex.Match(trimmed, @"provider_curseforge_cdn:\s*""?([^""\r\n]+)""?");
-                            if (pCurseForgeCdn.Success) ProviderCurseForgeCdn = pCurseForgeCdn.Groups[1].Value;
+                            if (pCurseForgeCdn.Success) ProviderCurseForgeCdn = TrustedUrl(pCurseForgeCdn.Groups[1].Value) ?? ProviderCurseForgeCdn;
 
                             var pPlayit = Regex.Match(trimmed, @"provider_playit_api:\s*""?([^""\r\n]+)""?");
-                            if (pPlayit.Success) ProviderPlayitApi = pPlayit.Groups[1].Value;
+                            if (pPlayit.Success) ProviderPlayitApi = TrustedUrl(pPlayit.Groups[1].Value) ?? ProviderPlayitApi;
 
                             var pPlayitStatus = Regex.Match(trimmed, @"provider_playit_status:\s*""?([^""\r\n]+)""?");
-                            if (pPlayitStatus.Success) ProviderPlayitStatus = pPlayitStatus.Groups[1].Value;
+                            if (pPlayitStatus.Success) ProviderPlayitStatus = TrustedUrl(pPlayitStatus.Groups[1].Value) ?? ProviderPlayitStatus;
 
                             var pGeyser = Regex.Match(trimmed, @"provider_geyser_api:\s*""?([^""\r\n]+)""?");
-                            if (pGeyser.Success) ProviderGeyserApi = pGeyser.Groups[1].Value;
+                            if (pGeyser.Success) ProviderGeyserApi = TrustedUrl(pGeyser.Groups[1].Value) ?? ProviderGeyserApi;
 
                             var hcPlayit = Regex.Match(trimmed, @"health_check_playit:\s*""?([^""\r\n]+)""?");
-                            if (hcPlayit.Success) HealthCheckPlayit = hcPlayit.Groups[1].Value;
+                            if (hcPlayit.Success) HealthCheckPlayit = TrustedUrl(hcPlayit.Groups[1].Value) ?? HealthCheckPlayit;
 
                             var hcAdoptium = Regex.Match(trimmed, @"health_check_adoptium:\s*""?([^""\r\n]+)""?");
-                            if (hcAdoptium.Success) HealthCheckAdoptium = hcAdoptium.Groups[1].Value;
+                            if (hcAdoptium.Success) HealthCheckAdoptium = TrustedUrl(hcAdoptium.Groups[1].Value) ?? HealthCheckAdoptium;
 
                             var hcModrinth = Regex.Match(trimmed, @"health_check_modrinth:\s*""?([^""\r\n]+)""?");
-                            if (hcModrinth.Success) HealthCheckModrinth = hcModrinth.Groups[1].Value;
+                            if (hcModrinth.Success) HealthCheckModrinth = TrustedUrl(hcModrinth.Groups[1].Value) ?? HealthCheckModrinth;
 
                             var bCloudflaredUrl = Regex.Match(trimmed, @"binary_cloudflared_download_url:\s*""?([^""\r\n]+)""?");
-                            if (bCloudflaredUrl.Success) BinaryCloudflaredDownloadUrl = bCloudflaredUrl.Groups[1].Value;
+                            if (bCloudflaredUrl.Success) BinaryCloudflaredDownloadUrl = TrustedUrl(bCloudflaredUrl.Groups[1].Value) ?? BinaryCloudflaredDownloadUrl;
 
                             var bCloudflaredSha = Regex.Match(trimmed, @"binary_cloudflared_sha256:\s*""?([^""\r\n]+)""?");
                             if (bCloudflaredSha.Success) BinaryCloudflaredSha256 = bCloudflaredSha.Groups[1].Value;
                         }
                     }
 
-                    if (authProxies.Count > 0) AuthProxies = authProxies;
-                    if (telemetryProxies.Count > 0) TelemetryProxies = telemetryProxies;
-                    if (discordApiUrls.Count > 0) DiscordApiUrls = discordApiUrls;
-                    if (downloadMirrors.Count > 0) DownloadMirrorTunnels = downloadMirrors;
+                    // Drop untrusted entries (userinfo, http, malformed) item-by-item so a single
+                    // poisoned URL in the config cannot redirect auth/telemetry/download traffic,
+                    // while still applying the trusted ones. Only replace the built-in defaults
+                    // when at least one trusted entry survives — an all-poisoned list keeps the
+                    // known-good defaults rather than leaving no fallback at all.
+                    var trustedAuthProxies = authProxies.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedAuthProxies.Count > 0) AuthProxies = trustedAuthProxies;
+
+                    var trustedTelemetryProxies = telemetryProxies.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedTelemetryProxies.Count > 0) TelemetryProxies = trustedTelemetryProxies;
+
+                    var trustedDiscordApiUrls = discordApiUrls.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedDiscordApiUrls.Count > 0) DiscordApiUrls = trustedDiscordApiUrls;
+
+                    var trustedDownloadMirrors = downloadMirrors.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedDownloadMirrors.Count > 0) DownloadMirrorTunnels = trustedDownloadMirrors;
 
                     var configuredMavenMirrors = ParseUrlList(content, "download_maven_mirrors");
-                    if (configuredMavenMirrors != null) DownloadMavenMirrors = configuredMavenMirrors;
+                    if (configuredMavenMirrors != null)
+                    {
+                        var trustedMavenMirrors = configuredMavenMirrors.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                        if (trustedMavenMirrors.Count > 0)
+                        {
+                            DownloadMavenMirrors = trustedMavenMirrors;
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
