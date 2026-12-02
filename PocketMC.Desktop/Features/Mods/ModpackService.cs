@@ -562,7 +562,7 @@ namespace PocketMC.Desktop.Features.Mods
                                 // CDN object is rejected instead of silently installed.
                                 string? resolvedHash = null;
                                 string? resolvedHashType = null;
-                                if (response is { } data && PocketMC.Application.Services.Mods.ModpackFileHash.SelectPreferred(data, out string? h, out string? ht))
+                                if (response?["data"] is { } data && PocketMC.Application.Services.Mods.ModpackFileHash.SelectPreferred(data, out string? h, out string? ht))
                                 {
                                     resolvedHash = h;
                                     resolvedHashType = ht;

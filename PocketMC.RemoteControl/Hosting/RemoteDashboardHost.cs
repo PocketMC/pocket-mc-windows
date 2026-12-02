@@ -96,7 +96,8 @@ public sealed class RemoteDashboardHost
             }
 
             RemoteControlSettings settings = _applicationState.Settings.RemoteControl;
-            string bindAddress = settings.AccessMode == RemoteAccessMode.LanOnly ? "0.0.0.0" : "127.0.0.1";
+            bool lanOnly = settings.AccessMode == RemoteAccessMode.LanOnly || !settings.RequireAuthentication;
+            string bindAddress = lanOnly ? "0.0.0.0" : "127.0.0.1";
 
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions
             {
@@ -122,7 +123,7 @@ public sealed class RemoteDashboardHost
                 {
                     options.Cookie.Name = "PocketMCRemoteAuth";
                     options.Cookie.HttpOnly = true;
-                    options.Cookie.SecurePolicy = settings.AccessMode == RemoteAccessMode.LanOnly ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+                    options.Cookie.SecurePolicy = lanOnly ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
                     options.Cookie.SameSite = SameSiteMode.Strict;
                     options.ExpireTimeSpan = TimeSpan.FromHours(24);
                     options.Events.OnRedirectToLogin = context =>

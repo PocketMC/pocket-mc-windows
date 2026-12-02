@@ -404,7 +404,15 @@ public sealed partial class RemoteControlSettingsViewModel : ObservableObject, I
         {
             _applicationState.Settings.RemoteControl.SecurityStamp = Guid.NewGuid().ToString();
         }
-        SaveSettings();
+
+        if (IsEnabled && !_isUpdatingFromSettings)
+        {
+            SaveAndRestart();
+        }
+        else
+        {
+            SaveSettings();
+        }
     }
 
     [RelayCommand]

@@ -94,8 +94,20 @@ public sealed class RemoteControlCoordinatorTests
             // The public tunnel is refused (auth is off) ...
             Assert.False(result.Success);
             Assert.Contains("authentication", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
-            // ... but the dashboard host itself must be running and LAN-reachable.
+            // ... but the dashboard host itself must be running and GetStatus() must surface the tunnel error.
             Assert.True(host.IsRunning, "The dashboard host must start even when the public tunnel is refused.");
+
+            var status = coordinator.GetStatus();
+            Assert.True(status.HostRunning);
+            Assert.False(status.TunnelRunning);
+            Assert.Null(status.PublicUrl);
+            Assert.Contains("authentication", status.TunnelError, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("LAN only", status.TunnelError, StringComparison.OrdinalIgnoreCase);
+
+            // Verify the dashboard host is actually serving requests without authentication.
+            using var httpClient = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{appState.Settings.RemoteControl.Port}") };
+            using var response = await httpClient.GetAsync("/api/status");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         }
         finally
         {
