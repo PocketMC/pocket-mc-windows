@@ -1067,15 +1067,25 @@ namespace PocketMC.Desktop.Features.Setup
         private void InitializeUiScaling()
         {
             var settings = _applicationState.Settings;
-            int scaling = Math.Clamp(settings.UiScaling, 75, 200);
+            int[] options = [75, 100, 125, 150, 175, 200];
+            int selected = options.OrderBy(v => Math.Abs(v - settings.UiScaling)).First();
 
-            if (UiScalingSlider != null)
+            if (UiScalingCombo != null)
             {
-                UiScalingSlider.Value = scaling;
-            }
-            if (UiScalingValueText != null)
-            {
-                UiScalingValueText.Text = $"{scaling}%";
+                UiScalingCombo.Items.Clear();
+                foreach (int value in options)
+                {
+                    UiScalingCombo.Items.Add(new ComboBoxItem { Content = $"{value}%", Tag = value });
+                }
+
+                foreach (ComboBoxItem item in UiScalingCombo.Items)
+                {
+                    if (item.Tag is int tag && tag == selected)
+                    {
+                        UiScalingCombo.SelectedItem = item;
+                        break;
+                    }
+                }
             }
         }
 
@@ -1179,17 +1189,11 @@ namespace PocketMC.Desktop.Features.Setup
             }
         }
 
-        private void UiScalingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        private void UiScalingCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (UiScalingValueText != null)
-            {
-                UiScalingValueText.Text = $"{Math.Round(e.NewValue):F0}%";
-            }
-
-            if (_isInitializing) return;
+            if (_isInitializing || UiScalingCombo.SelectedItem is not ComboBoxItem { Tag: int newValue }) return;
 
             var settings = _applicationState.Settings;
-            int newValue = (int)Math.Round(e.NewValue);
             if (settings.UiScaling == newValue) return;
 
             int previous = settings.UiScaling;
@@ -1207,13 +1211,14 @@ namespace PocketMC.Desktop.Features.Setup
             catch (Exception ex)
             {
                 settings.UiScaling = previous;
-                if (UiScalingSlider != null)
+
+                foreach (ComboBoxItem item in UiScalingCombo.Items)
                 {
-                    UiScalingSlider.Value = previous;
-                }
-                if (UiScalingValueText != null)
-                {
-                    UiScalingValueText.Text = $"{previous}%";
+                    if (item.Tag is int tag && tag == previous)
+                    {
+                        UiScalingCombo.SelectedItem = item;
+                        break;
+                    }
                 }
 
                 _dialogService.ShowMessage(

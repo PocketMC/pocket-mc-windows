@@ -558,7 +558,7 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- UI Scaling Slider -->
+                        <!-- UI Scaling Dropdown -->
                         <Separator Margin="0,16,0,12" Opacity="0.15"/>
 
                         <Grid>
@@ -575,28 +575,10 @@
                                            TextWrapping="Wrap"/>
                             </StackPanel>
 
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Slider x:Name="UiScalingSlider"
-                                        Width="160"
-                                        Minimum="75"
-                                        Maximum="200"
-                                        SmallChange="25"
-                                        LargeChange="25"
-                                        TickFrequency="25"
-                                        IsSnapToTickEnabled="True"
-                                        IsMoveToPointEnabled="True"
-                                        VerticalAlignment="Center"
-                                        ValueChanged="UiScalingSlider_ValueChanged"/>
-                                <TextBlock x:Name="UiScalingValueText"
-                                           Text="100%"
-                                           Width="50"
-                                           TextAlignment="Right"
-                                           VerticalAlignment="Center"
-                                           Margin="8,0,0,0"
-                                           FontSize="12"
-                                           FontWeight="SemiBold"
-                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
-                            </StackPanel>
+                            <ComboBox x:Name="UiScalingCombo"
+                                      Width="120"
+                                      VerticalAlignment="Center"
+                                      SelectionChanged="UiScalingCombo_SelectionChanged"/>
                         </Grid>
                     </StackPanel>
                 </ui:CardExpander>
