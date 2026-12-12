@@ -23,12 +23,14 @@ namespace PocketMC.Domain.Models
     {
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
+        public string? VersionNumber { get; set; }
         public string ProjectId { get; set; } = "";
         public string ProjectTitle { get; set; } = "";
         public string FileName { get; set; } = "";
         public string DownloadUrl { get; set; } = "";
         public string? Hash { get; set; }
         public string? HashType { get; set; }
+        public string? Sha1Hash { get; set; }
         public string? ReleaseType { get; set; } = "release";
         public List<string> Warnings { get; set; } = new();
         public List<MarketplaceDependency> Dependencies { get; set; } = new();
@@ -37,6 +39,7 @@ namespace PocketMC.Domain.Models
         public string? SelectedLoader { get; set; }
         public string? MatchedMinecraftVersion { get; set; }
         public string? IconUrl { get; set; }
+        public string? ProjectType { get; set; }
     }
 
     public interface IAddonProvider
@@ -56,5 +59,6 @@ namespace PocketMC.Domain.Models
         public string? IconUrl { get; set; }
         public string? ClientSide { get; set; }
         public string? ServerSide { get; set; }
+        public string? ProjectType { get; set; }
     }
 }

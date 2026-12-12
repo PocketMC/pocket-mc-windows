@@ -77,6 +77,7 @@ namespace PocketMC.Desktop.Features.Mods
 
         private static ImageSource? _bedrockBehaviorFallback;
         private static ImageSource? _bedrockResourceFallback;
+        private static ImageSource? _dataPackFallback;
 
         public static ImageSource FabricFallback => _fabricFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7B5BCA")), "F");
         public static ImageSource QuiltFallback => _quiltFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FF4E75")), "Q");
@@ -85,6 +86,7 @@ namespace PocketMC.Desktop.Features.Mods
         public static ImageSource BedrockFallback => _bedrockFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2A8F46")), "B"); // B for Bedrock
         public static ImageSource BedrockBehaviorFallback => _bedrockBehaviorFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#9C27B0")), "BP");
         public static ImageSource BedrockResourceFallback => _bedrockResourceFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#00BCD4")), "RP");
+        public static ImageSource DataPackFallback => _dataPackFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#2E8B57")), "DP");
         public static ImageSource UnknownFallback => _unknownFallback ??= CreateDrawingIcon(new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7F7F7F")), "?");
 
         public static async Task<ImageSource?> GetLocalIconAsync(string filePath)

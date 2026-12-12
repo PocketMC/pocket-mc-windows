@@ -40,6 +40,7 @@ namespace PocketMC.Desktop.Features.Marketplace
         private bool _isLoadingMore = false;
         private bool _hasMoreResults = true;
         private System.Threading.CancellationTokenSource? _searchCts;
+        private int _searchGeneration;
 
         public event Action<string>? OnMapDownloaded;
 
@@ -48,6 +49,9 @@ namespace PocketMC.Desktop.Features.Marketplace
 
         /// <summary>Raised for data packs: (provider name, project id). The caller downloads and tracks the pack.</summary>
         public event Action<string, string>? OnDataPackSelected;
+
+        /// <summary>Async handler for data pack installation with dependency confirmation; returns true if anything was installed.</summary>
+        public Func<string, string, Task<bool>>? OnDataPackInstallRequested { get; set; }
 
         private bool UseModrinth => _kind != MarketplacePackKind.World && CmbSource.SelectedIndex == 0;
         private string ModrinthType => _kind == MarketplacePackKind.DataPack ? "project_type:datapack" : "project_type:resourcepack";
@@ -124,6 +128,10 @@ namespace PocketMC.Desktop.Features.Marketplace
 
         private async Task RefreshResultsAsync(bool append = false)
         {
+            int generation = append
+                ? _searchGeneration
+                : System.Threading.Interlocked.Increment(ref _searchGeneration);
+
             if (!append)
             {
                 _currentOffset = 0;
@@ -166,6 +174,8 @@ namespace PocketMC.Desktop.Features.Marketplace
                     hits = await _curseForge.SearchAsync(cfType, _mcVersion, "", query, _currentOffset, sortField, "desc", categoryId);
                 }
 
+                if (generation != _searchGeneration) return;
+
                 foreach (var hit in hits)
                 {
                     if (!_results.Any(r => r.Slug == hit.Slug))
@@ -191,7 +201,10 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
             finally
             {
-                ProgressSearching.Visibility = Visibility.Collapsed;
+                if (generation == _searchGeneration)
+                {
+                    ProgressSearching.Visibility = Visibility.Collapsed;
+                }
 
                 if (keyError != null)
                 {
@@ -316,6 +329,17 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
         }
 
+        private void RefreshInstalledStates(string providerName)
+        {
+            if (_isInstalled == null) return;
+
+            foreach (var hit in _results)
+            {
+                string id = string.IsNullOrEmpty(hit.ProjectId) ? hit.Slug : hit.ProjectId;
+                hit.IsInstalled = _isInstalled(providerName, id);
+            }
+        }
+
         private void ShowCurseForgeApiKeyDialog()
         {
             bool goToSettings = PocketMC.Desktop.Infrastructure.AppDialog.Confirm(
@@ -343,8 +367,30 @@ namespace PocketMC.Desktop.Features.Marketplace
 
             if (_kind == MarketplacePackKind.DataPack)
             {
-                OnDataPackSelected?.Invoke(UseModrinth ? "Modrinth" : "CurseForge", slug);
-                _navigationService.NavigateBack();
+                string providerName = UseModrinth ? "Modrinth" : "CurseForge";
+                if (OnDataPackInstallRequested != null)
+                {
+                    btn.IsEnabled = false;
+                    btn.Content = L.T("Resolving...");
+                    try
+                    {
+                        bool installed = await OnDataPackInstallRequested(providerName, slug);
+                        if (installed)
+                        {
+                            RefreshInstalledStates(providerName);
+                        }
+                    }
+                    finally
+                    {
+                        btn.ClearValue(ContentControl.ContentProperty);
+                        btn.ClearValue(UIElement.IsEnabledProperty);
+                    }
+                }
+                else
+                {
+                    OnDataPackSelected?.Invoke(providerName, slug);
+                    _navigationService.NavigateBack();
+                }
                 return;
             }
 

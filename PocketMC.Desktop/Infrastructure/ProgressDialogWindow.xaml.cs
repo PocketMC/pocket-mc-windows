@@ -47,20 +47,20 @@ namespace PocketMC.Desktop.Infrastructure
             MessageText.Text = LocalizationService.T(message);
 
             // Apply DWM Dark mode fix and accent colors
-            var visualService = ServiceProviderServiceExtensions.GetRequiredService<IShellVisualService>(((App)System.Windows.Application.Current).Services);
-            visualService.ApplyThemeToDialog(this);
-
-            try
+            if (System.Windows.Application.Current is App app)
             {
-                if (System.Windows.Application.Current is App app)
+                var visualService = ServiceProviderServiceExtensions.GetRequiredService<IShellVisualService>(app.Services);
+                visualService.ApplyThemeToDialog(this);
+
+                try
                 {
                     var accentService = ServiceProviderServiceExtensions.GetService<AccentColorService>(app.Services);
                     accentService?.ReassertAccent();
                 }
-            }
-            catch
-            {
-                // Non-critical
+                catch
+                {
+                    // Non-critical
+                }
             }
 
             ContentRendered += ProgressDialogWindow_ContentRendered;

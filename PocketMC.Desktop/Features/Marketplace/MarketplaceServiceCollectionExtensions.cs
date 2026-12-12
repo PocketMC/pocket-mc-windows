@@ -82,7 +82,8 @@ namespace PocketMC.Desktop.Features.Marketplace
             services.AddSingleton(sp => new DataPackInstallService(
                 sp.GetServices<IAddonProvider>(),
                 sp.GetRequiredService<MarketplaceFileInstaller>(),
-                new AddonManifestService(sp.GetService<Microsoft.Extensions.Logging.ILogger<AddonManifestService>>(), "datapack_manifest.json")));
+                new AddonManifestService(sp.GetService<Microsoft.Extensions.Logging.ILogger<AddonManifestService>>(), "datapack_manifest.json"),
+                sp.GetRequiredService<AddonManifestService>()));
             services.AddSingleton<AddonUpdateService>();
             services.AddSingleton<DependencyResolverService>();
             services.AddSingleton<AddonStateStore>();

@@ -25,6 +25,14 @@ namespace PocketMC.Desktop.Features.Marketplace
 
         public Action? OnAllInstallsCompleted { get; set; }
 
+        public string SummaryText
+        {
+            get => TxtSummary.Text;
+            set => TxtSummary.Text = value;
+        }
+
+        public string CompletionItemLabel { get; set; } = "addon(s)";
+
         public bool AnyInstalled { get; private set; }
         public int InstalledCount { get; private set; }
         public int FailedCount { get; private set; }
@@ -32,8 +40,11 @@ namespace PocketMC.Desktop.Features.Marketplace
         public AddonInstallDialogWindow()
         {
             InitializeComponent();
-            var visualService = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<PocketMC.Desktop.Features.Shell.Interfaces.IShellVisualService>(((App)System.Windows.Application.Current).Services);
-            visualService.ApplyThemeToDialog(this);
+            if (System.Windows.Application.Current is App app)
+            {
+                var visualService = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<PocketMC.Desktop.Features.Shell.Interfaces.IShellVisualService>(app.Services);
+                visualService.ApplyThemeToDialog(this);
+            }
             ItemsList.ItemsSource = _items;
         }
 
@@ -130,7 +141,9 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
             else
             {
-                TxtOverallStatus.Text = L.F("All {0} addon(s) installed successfully!", succeeded);
+                TxtOverallStatus.Text = string.Equals(CompletionItemLabel, "addon(s)", StringComparison.Ordinal)
+                    ? L.F("All {0} addon(s) installed successfully!", succeeded)
+                    : L.F("All {0} {1} installed successfully!", succeeded, CompletionItemLabel);
                 TxtOverallStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xA6, 0xE3, 0xA1));
             }
 

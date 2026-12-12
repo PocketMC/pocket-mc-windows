@@ -53,6 +53,7 @@ namespace PocketMC.Desktop.Features.Settings
         private readonly Func<bool> _isRunningCheck;
         private readonly Action _onAddonChanged;
         private readonly AddonManifestService _manifestService;
+        private readonly SemaphoreSlim _localImportGate = new(1, 1);
         private readonly AddonInventoryService _inventoryService;
         private readonly AddonToggleService _toggleService;
         private readonly AddonUpdateCheckService _updateCheckService;
@@ -967,15 +968,23 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task AddPluginAsync()
         {
-            string filter = IsPocketmine ? "PHAR Files (*.phar)|*.phar" : "JAR Files (*.jar)|*.jar";
-            var files = await _dialogService.OpenFilesDialogAsync("Select Plugin(s)", filter);
-            if (files == null || files.Length == 0) return;
+            if (!await _localImportGate.WaitAsync(0))
+            {
+                return;
+            }
 
-            await _dialogService.ShowProgressDialogAsync(
-                "Importing Plugins",
-                "Preparing to import plugins...",
-                async (progress) =>
-                {
+            try
+            {
+                string filter = IsPocketmine ? "PHAR Files (*.phar)|*.phar" : "JAR Files (*.jar)|*.jar";
+                var files = await _dialogService.OpenFilesDialogAsync("Select Plugin(s)", filter);
+                if (files == null || files.Length == 0) return;
+
+                var queuedDependencyRoots = new List<MarketplaceVersion>();
+                await _dialogService.ShowProgressDialogAsync(
+                    "Importing Plugins",
+                    "Preparing to import plugins...",
+                    async (progress) =>
+                    {
                     for (int i = 0; i < files.Length; i++)
                     {
                         var f = files[i];
@@ -1033,9 +1042,18 @@ namespace PocketMC.Desktop.Features.Settings
                                     if (res != DialogResult.Yes) continue;
                                 }
                             }
+                        }
 
-                            // Dependency display
-                            if (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0)
+                        // Modrinth SHA-1 lookup (gives exact ProjectId for duplicate checks and structured dependency auto-install)
+                        (MarketplaceVersion? modrinthMatch, MarketplaceProjectInfo? modrinthProject, string? jarSha1) = IsPocketmine
+                            ? (null, null, null)
+                            : await LookupLocalJarOnModrinthAsync(f);
+
+                        if (metadata != null)
+                        {
+                            // Dependency display fallback only when Modrinth could not identify this file
+                            if ((modrinthMatch == null || modrinthMatch.Dependencies.Count == 0) &&
+                                (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0))
                             {
                                 var depList = new List<string>();
                                 foreach (var dep in metadata.RequiredDependencies)
@@ -1051,25 +1069,20 @@ namespace PocketMC.Desktop.Features.Settings
 
                         // Step 5: Check for existing plugin
                         string newFileName = System.IO.Path.GetFileName(f);
-                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName) ? System.IO.Path.GetFileNameWithoutExtension(f) : metadata.DisplayName;
+                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName)
+                            ? (modrinthProject?.Title ?? System.IO.Path.GetFileNameWithoutExtension(f))
+                            : metadata.DisplayName;
                         string modId = metadata?.ModId ?? "";
 
                         var existingPlugin = Plugins.FirstOrDefault(p =>
-                        {
-                            if (string.Equals(p.FileName, newFileName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectTitle) && string.Equals(p.ManifestEntry.ProjectTitle, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectSlug))
-                            {
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            }
-                            string pNameNoExt = System.IO.Path.GetFileNameWithoutExtension(p.FileName);
-                            if (!string.IsNullOrWhiteSpace(displayName) && pNameNoExt.StartsWith(displayName + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(modId) && pNameNoExt.StartsWith(modId + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            return false;
-                        });
+                            IsMatchingExistingAddon(
+                                p.FileName,
+                                p.ManifestEntry,
+                                newFileName,
+                                displayName,
+                                modId,
+                                modrinthMatch,
+                                modrinthProject));
 
                         if (existingPlugin != null)
                         {
@@ -1078,9 +1091,11 @@ namespace PocketMC.Desktop.Features.Settings
                             
                             if (overwriteRes != DialogResult.Yes) continue;
                             
-                            if (!string.Equals(existingPlugin.FileName, newFileName, StringComparison.OrdinalIgnoreCase))
+                            if (!string.Equals(existingPlugin.FileName, newFileName, StringComparison.OrdinalIgnoreCase) || existingPlugin.IsDisabled)
                             {
-                                var oldFilePath = System.IO.Path.Combine(_serverDir, "plugins", existingPlugin.FileName);
+                                var oldFilePath = !string.IsNullOrWhiteSpace(existingPlugin.Path)
+                                    ? existingPlugin.Path
+                                    : System.IO.Path.Combine(_serverDir, "plugins", existingPlugin.FileName);
                                 if (File.Exists(oldFilePath)) File.Delete(oldFilePath);
                                 
                                 await _manifestService.UnregisterByFileNameAsync(_serverDir, existingPlugin.FileName);
@@ -1094,7 +1109,18 @@ namespace PocketMC.Desktop.Features.Settings
                         string targetFile = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(f));
                         await FileUtils.CopyFileAsync(f, targetFile, true);
                         
-                        await TryLinkModrinthByHashAsync(targetFile);
+                        if (modrinthMatch != null)
+                        {
+                            await RegisterLocalModrinthJarAsync(targetFile, modrinthMatch, modrinthProject, jarSha1);
+                            if (modrinthMatch.Dependencies.Count > 0)
+                            {
+                                queuedDependencyRoots.Add(modrinthMatch);
+                            }
+                        }
+                        else
+                        {
+                            await TryLinkModrinthByHashAsync(targetFile);
+                        }
                     }
 
                     progress.Report(new ProgressDialogUpdate
@@ -1106,6 +1132,226 @@ namespace PocketMC.Desktop.Features.Settings
 
             LoadAddons(); 
             _onAddonChanged();
+            await InstallQueuedLocalModrinthDependenciesAsync(queuedDependencyRoots);
+            }
+            finally
+            {
+                _localImportGate.Release();
+            }
+        }
+
+        private async Task<(MarketplaceVersion? Version, MarketplaceProjectInfo? Project, string? Sha1)> LookupLocalJarOnModrinthAsync(string filePath)
+        {
+            try
+            {
+                var modrinthService = _serviceProvider.GetService(typeof(ModrinthService)) as ModrinthService;
+                if (modrinthService == null || !File.Exists(filePath)) return (null, null, null);
+
+                using var sha1 = System.Security.Cryptography.SHA1.Create();
+                await using var stream = File.OpenRead(filePath);
+                byte[] hashBytes = await sha1.ComputeHashAsync(stream);
+                string hash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+
+                var version = await modrinthService.GetVersionByHashAsync(hash, "sha1", _metadata.Compatibility.CompatibleLoaderNames);
+                if (version == null || string.IsNullOrWhiteSpace(version.ProjectId))
+                {
+                    return (null, null, hash);
+                }
+
+                version.Hash ??= hash;
+                version.HashType ??= "sha1";
+                version.Sha1Hash ??= hash;
+                var projectInfo = await modrinthService.GetProjectInfoAsync(version.ProjectId);
+                return (version, projectInfo, hash);
+            }
+            catch
+            {
+                return (null, null, null);
+            }
+        }
+
+        private Task RegisterLocalModrinthJarAsync(
+            string targetFile,
+            MarketplaceVersion version,
+            MarketplaceProjectInfo? projectInfo,
+            string? sha1)
+        {
+            string title = projectInfo?.Title ?? (!string.IsNullOrWhiteSpace(version.ProjectTitle) ? version.ProjectTitle : Path.GetFileNameWithoutExtension(targetFile));
+            string? versionLabel = !string.IsNullOrWhiteSpace(version.VersionNumber)
+                ? version.VersionNumber
+                : (string.IsNullOrWhiteSpace(version.Name) ? null : version.Name);
+            string loader = string.IsNullOrWhiteSpace(version.SelectedLoader)
+                ? _metadata.Compatibility.LoaderName
+                : version.SelectedLoader.ToLowerInvariant();
+            string? mcVer = !string.IsNullOrWhiteSpace(version.MatchedMinecraftVersion)
+                ? version.MatchedMinecraftVersion
+                : _metadata.MinecraftVersion;
+
+            return _manifestService.RegisterInstallAsync(
+                _serverDir,
+                "Modrinth",
+                version.ProjectId,
+                version.Id,
+                Path.GetFileName(targetFile),
+                title,
+                projectInfo?.IconUrl ?? version.IconUrl,
+                title,
+                projectInfo?.ClientSide ?? version.ClientSide,
+                projectInfo?.ServerSide ?? version.ServerSide,
+                sha1 ?? version.Hash,
+                (sha1 ?? version.Sha1Hash) != null ? "sha1" : version.HashType,
+                mcVer,
+                loader,
+                downloadUrl: version.DownloadUrl,
+                projectSlug: projectInfo?.Slug,
+                versionName: versionLabel);
+        }
+
+        internal static bool IsMatchingExistingAddon(
+            string existingFileName,
+            AddonManifestEntry? existingManifest,
+            string newFileName,
+            string displayName,
+            string modId,
+            MarketplaceVersion? matchedVersion,
+            MarketplaceProjectInfo? matchedProject)
+        {
+            if (string.Equals(existingFileName, newFileName, StringComparison.OrdinalIgnoreCase)) return true;
+
+            if (matchedVersion != null && existingManifest != null &&
+                existingManifest.Provider.Equals("Modrinth", StringComparison.OrdinalIgnoreCase) &&
+                existingManifest.ProjectId.Equals(matchedVersion.ProjectId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (existingManifest != null)
+            {
+                if (!string.IsNullOrWhiteSpace(existingManifest.ProjectTitle) &&
+                    (string.Equals(existingManifest.ProjectTitle, displayName, StringComparison.OrdinalIgnoreCase) ||
+                     (!string.IsNullOrWhiteSpace(matchedProject?.Title) && string.Equals(existingManifest.ProjectTitle, matchedProject.Title, StringComparison.OrdinalIgnoreCase))))
+                {
+                    return true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(existingManifest.ProjectSlug))
+                {
+                    if (string.Equals(existingManifest.ProjectSlug, displayName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(existingManifest.ProjectSlug, modId, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(matchedProject?.Slug) && string.Equals(existingManifest.ProjectSlug, matchedProject.Slug, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            string existingStem = Path.GetFileNameWithoutExtension(existingFileName);
+            if (!string.IsNullOrWhiteSpace(displayName) && existingStem.StartsWith(displayName + "-", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(modId) && existingStem.StartsWith(modId + "-", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(existingStem, displayName, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(existingStem, modId, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private async Task InstallQueuedLocalModrinthDependenciesAsync(IReadOnlyList<MarketplaceVersion> matchedRoots)
+        {
+            if (matchedRoots.Count == 0) return;
+
+            var modrinthService = _serviceProvider.GetService(typeof(ModrinthService)) as ModrinthService;
+            var resolver = _serviceProvider.GetService(typeof(DependencyResolverService)) as DependencyResolverService;
+            var installer = _serviceProvider.GetService(typeof(MarketplaceFileInstaller)) as MarketplaceFileInstaller;
+            if (modrinthService == null || resolver == null || installer == null) return;
+
+            var resolved = new List<ResolvedDependency>();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var root in matchedRoots)
+            {
+                string rootLoader = string.IsNullOrWhiteSpace(root.SelectedLoader)
+                    ? _metadata.Compatibility.LoaderName
+                    : root.SelectedLoader;
+                var deps = await resolver.ResolveDependenciesForVersionAsync(
+                    modrinthService,
+                    _serverDir,
+                    root,
+                    _metadata.MinecraftVersion,
+                    rootLoader,
+                    _metadata.Compatibility);
+
+                foreach (var dep in deps)
+                {
+                    var existing = resolved.FirstOrDefault(r =>
+                        r.ProjectId.Equals(dep.ProjectId, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(dep.IdAlias) && r.ProjectId.Equals(dep.IdAlias, StringComparison.OrdinalIgnoreCase)));
+                    if (existing != null)
+                    {
+                        if (dep.Type == DependencyType.Incompatible && existing.Type != DependencyType.Incompatible)
+                        {
+                            existing.Type = DependencyType.Incompatible;
+                            existing.IsSelected = false;
+                            existing.IsCheckboxEnabled = false;
+                            existing.Warning = dep.Warning ?? "Conflicts with another imported add-on.";
+                        }
+                        else if (dep.Type == DependencyType.Required && existing.Type == DependencyType.Optional && existing.Type != DependencyType.Incompatible)
+                        {
+                            existing.Type = DependencyType.Required;
+                            if (!existing.IsAlreadyInstalled) existing.IsSelected = true;
+                            existing.IsCheckboxEnabled = existing.IsAlreadyInstalled;
+                        }
+                        continue;
+                    }
+
+                    resolved.Add(dep);
+                }
+            }
+
+            bool hasActionableOrBlocking = resolved.Any(d =>
+                (!d.IsAlreadyInstalled && (d.IsSelected || d.IsCheckboxEnabled)) ||
+                d.Type == DependencyType.Incompatible ||
+                d.HasError);
+
+            if (!hasActionableOrBlocking) return;
+
+            var ownerWindow = System.Windows.Application.Current?.MainWindow;
+            var confVm = new DependencyConfirmationViewModel(resolved);
+            var confWindow = new DependencyConfirmationWindow(confVm)
+            {
+                Owner = ownerWindow
+            };
+            if (confWindow.ShowDialogWithResult() != true) return;
+
+            var itemsToInstall = resolved
+                .Where(d => d.IsSelected)
+                .Select(item => new AddonInstallRowViewModel { ResolvedItem = item })
+                .ToList();
+
+            if (itemsToInstall.Count == 0) return;
+
+            var installDialog = new AddonInstallDialogWindow
+            {
+                Owner = ownerWindow
+            };
+            installDialog.SetItems(itemsToInstall);
+            installDialog.InstallAction = async (row, progress, ct) =>
+            {
+                await resolver.InstallResolvedAddonAsync(
+                    installer,
+                    _serverDir,
+                    row.ResolvedItem,
+                    _metadata.Compatibility,
+                    _metadata.MinecraftVersion,
+                    progress,
+                    ct);
+            };
+            installDialog.OnAllInstallsCompleted = () =>
+            {
+                if (installDialog.AnyInstalled)
+                {
+                    LoadAddons();
+                    _onAddonChanged();
+                }
+            };
+            installDialog.ShowDialog();
         }
 
         private async Task TryLinkModrinthByHashAsync(string filePath)
@@ -1295,14 +1541,22 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task AddModAsync()
         {
-            var files = await _dialogService.OpenFilesDialogAsync("Select Mod(s)", "JAR Files (*.jar)|*.jar");
-            if (files == null || files.Length == 0) return;
+            if (!await _localImportGate.WaitAsync(0))
+            {
+                return;
+            }
 
-            await _dialogService.ShowProgressDialogAsync(
-                "Importing Mods",
-                "Preparing to import mods...",
-                async (progress) =>
-                {
+            try
+            {
+                var files = await _dialogService.OpenFilesDialogAsync("Select Mod(s)", "JAR Files (*.jar)|*.jar");
+                if (files == null || files.Length == 0) return;
+
+                var queuedDependencyRoots = new List<MarketplaceVersion>();
+                await _dialogService.ShowProgressDialogAsync(
+                    "Importing Mods",
+                    "Preparing to import mods...",
+                    async (progress) =>
+                    {
                     for (int i = 0; i < files.Length; i++)
                     {
                         var f = files[i];
@@ -1320,6 +1574,11 @@ namespace PocketMC.Desktop.Features.Settings
                         {
                             metadata = PocketMC.Infrastructure.Mods.JavaModMetadataService.ScanJar(f, _metadata.ServerType);
                         }
+
+                        (MarketplaceVersion? modrinthMatch, MarketplaceProjectInfo? modrinthProject, string? jarSha1) =
+                            (IsBedrockDedicated || IsPocketmine)
+                                ? (null, null, null)
+                                : await LookupLocalJarOnModrinthAsync(f);
 
                         if (!IsBedrockDedicated && !IsPocketmine && metadata != null)
                         {
@@ -1373,7 +1632,8 @@ namespace PocketMC.Desktop.Features.Settings
                                 if (res != DialogResult.Yes) continue;
                             }
 
-                            if (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0)
+                            if ((modrinthMatch == null || modrinthMatch.Dependencies.Count == 0) &&
+                                (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0))
                             {
                                 var depList = new List<string>();
                                 foreach (var dep in metadata.RequiredDependencies)
@@ -1389,25 +1649,20 @@ namespace PocketMC.Desktop.Features.Settings
 
                         // Check for existing mod
                         string newFileName = System.IO.Path.GetFileName(f);
-                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName) ? System.IO.Path.GetFileNameWithoutExtension(f) : metadata.DisplayName;
+                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName)
+                            ? (modrinthProject?.Title ?? System.IO.Path.GetFileNameWithoutExtension(f))
+                            : metadata.DisplayName;
                         string modId = metadata?.ModId ?? "";
 
                         var existingMod = Mods.FirstOrDefault(p =>
-                        {
-                            if (string.Equals(p.FileName, newFileName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectTitle) && string.Equals(p.ManifestEntry.ProjectTitle, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectSlug))
-                            {
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            }
-                            string pNameNoExt = System.IO.Path.GetFileNameWithoutExtension(p.FileName);
-                            if (!string.IsNullOrWhiteSpace(displayName) && pNameNoExt.StartsWith(displayName + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(modId) && pNameNoExt.StartsWith(modId + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            return false;
-                        });
+                            IsMatchingExistingAddon(
+                                p.FileName,
+                                p.ManifestEntry,
+                                newFileName,
+                                displayName,
+                                modId,
+                                modrinthMatch,
+                                modrinthProject));
 
                         if (existingMod != null)
                         {
@@ -1416,9 +1671,11 @@ namespace PocketMC.Desktop.Features.Settings
                             
                             if (overwriteRes != DialogResult.Yes) continue;
                             
-                            if (!string.Equals(existingMod.FileName, newFileName, StringComparison.OrdinalIgnoreCase))
+                            if (!string.Equals(existingMod.FileName, newFileName, StringComparison.OrdinalIgnoreCase) || existingMod.IsDisabled)
                             {
-                                var oldFilePath = System.IO.Path.Combine(_serverDir, "mods", existingMod.FileName);
+                                var oldFilePath = !string.IsNullOrWhiteSpace(existingMod.Path)
+                                    ? existingMod.Path
+                                    : System.IO.Path.Combine(_serverDir, "mods", existingMod.FileName);
                                 if (File.Exists(oldFilePath)) File.Delete(oldFilePath);
                                 
                                 await _manifestService.UnregisterByFileNameAsync(_serverDir, existingMod.FileName);
@@ -1430,7 +1687,18 @@ namespace PocketMC.Desktop.Features.Settings
                         string targetFile = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(f));
                         await FileUtils.CopyFileAsync(f, targetFile, true);
 
-                        await TryLinkModrinthByHashAsync(targetFile);
+                        if (modrinthMatch != null)
+                        {
+                            await RegisterLocalModrinthJarAsync(targetFile, modrinthMatch, modrinthProject, jarSha1);
+                            if (modrinthMatch.Dependencies.Count > 0)
+                            {
+                                queuedDependencyRoots.Add(modrinthMatch);
+                            }
+                        }
+                        else
+                        {
+                            await TryLinkModrinthByHashAsync(targetFile);
+                        }
                     }
 
                     progress.Report(new ProgressDialogUpdate
@@ -1442,6 +1710,12 @@ namespace PocketMC.Desktop.Features.Settings
 
             LoadAddons(); 
             _onAddonChanged();
+            await InstallQueuedLocalModrinthDependenciesAsync(queuedDependencyRoots);
+            }
+            finally
+            {
+                _localImportGate.Release();
+            }
         }
 
         private async Task DeleteModAsync(string? path)

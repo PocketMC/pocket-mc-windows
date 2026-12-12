@@ -158,7 +158,7 @@ namespace PocketMC.Desktop.Features.Settings
                 InstanceName = metadata.Name,
                 InstanceDescription = metadata.Description
             };
-            World = new SettingsWorldVM(ServerDir, worldManager, serverConfigurationService, metadata, dialogService, dispatcher, navigationService, serviceProvider, metadata.MinecraftVersion, Profile, () => IsRunning, MarkChanged, SyncAdvancedProperty);
+            World = new SettingsWorldVM(ServerDir, worldManager, serverConfigurationService, metadata, dialogService, dispatcher, navigationService, serviceProvider, metadata.MinecraftVersion, Profile, () => IsRunning, MarkChanged, SyncAdvancedProperty, () => { if (Addons != null) _ = Addons.LoadAddonsAsync(); });
             Performance = new SettingsPerformanceVM(dialogService, MarkChanged);
             Bedrock = new SettingsBedrockVM(Profile, MarkChanged);
             Backups = new SettingsBackupsVM(metadata, ServerDir, backupService, dialogService, dispatcher, () => IsRunning, MarkChanged);
@@ -318,6 +318,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
 
             Addons?.RefreshRunningState();
+            World?.RefreshRunningState();
         }
 
         private void MarkChanged() { if (!IsLoading) HasUnsavedChanges = true; }

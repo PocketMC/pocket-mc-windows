@@ -485,6 +485,48 @@ public sealed class ModrinthServiceMetadataTests
         Assert.Contains("categories%3Afabric", capturedUrl);
     }
 
+    [Fact]
+    public async Task SelectCompatibleFile_DualLoaderVersion_PrefersZipForDatapackAndJarForFabric()
+    {
+        ModrinthService service = CreateService((request, _) =>
+        {
+            string url = request.RequestUri?.ToString() ?? "";
+            if (url.Contains("/project/hybrid-proj/version"))
+            {
+                return MarketplaceHttpResponses.Json("""
+                [
+                  {
+                    "id": "ver-hybrid",
+                    "project_id": "hybrid-proj",
+                    "name": "v1.0",
+                    "version_type": "release",
+                    "loaders": ["fabric", "forge", "neoforge", "datapack"],
+                    "game_versions": ["1.21.1"],
+                    "files": [
+                      { "url": "https://cdn.example/hybrid-1.0.jar", "filename": "hybrid-1.0.jar", "primary": true },
+                      { "url": "https://cdn.example/hybrid-1.0.zip", "filename": "hybrid-1.0.zip", "primary": false }
+                    ]
+                  }
+                ]
+                """);
+            }
+            if (url.Contains("/project/hybrid-proj"))
+            {
+                return MarketplaceHttpResponses.Json("""{ "id": "hybrid-proj", "slug": "hybrid-proj", "title": "Hybrid Project", "project_type": "mod" }""");
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+
+        var dpVersion = await ((IAddonProvider)service).GetLatestVersionAsync("hybrid-proj", "1.21.1", new[] { "datapack" });
+        var fabricVersion = await ((IAddonProvider)service).GetLatestVersionAsync("hybrid-proj", "1.21.1", new[] { "fabric" });
+
+        Assert.NotNull(dpVersion);
+        Assert.Equal("hybrid-1.0.zip", dpVersion.FileName);
+
+        Assert.NotNull(fabricVersion);
+        Assert.Equal("hybrid-1.0.jar", fabricVersion.FileName);
+    }
+
     private static ModrinthService CreateService(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> responder)
     {
         return new ModrinthService(new HttpClient(new MarketplaceDelegateHttpMessageHandler(responder)));

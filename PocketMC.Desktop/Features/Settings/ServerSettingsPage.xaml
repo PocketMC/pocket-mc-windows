@@ -509,14 +509,6 @@
                                                                   DisplayMemberPath="Id"
                                                                   ToolTip="{loc:Tr 'Minecraft version'}"
                                                                   IsEnabled="{Binding VersionUpdates.HasTargetVersions}"/>
-                                                        <ComboBox Width="140"
-                                                                  ItemsSource="{Binding VersionUpdates.TargetLoaderVersions}"
-                                                                  SelectedItem="{Binding VersionUpdates.SelectedTargetLoaderVersion, Mode=TwoWay}"
-                                                                  DisplayMemberPath="Version"
-                                                                  ToolTip="{loc:Tr 'Loader build'}"
-                                                                  Margin="8,0,0,0"
-                                                                  Visibility="{Binding VersionUpdates.HasTargetLoaderVersions, Converter={StaticResource VisibleIfTrue}}"
-                                                                  IsEnabled="{Binding VersionUpdates.HasTargetLoaderVersions}"/>
                                                         <ui:Button Icon="{ui:SymbolIcon ArrowClockwise20}"
                                                                    Appearance="Secondary"
                                                                    Command="{Binding VersionUpdates.LoadTargetVersionsCommand}"
@@ -746,6 +738,71 @@
                                         </StackPanel>
                                     </ui:Card>
 
+                                    <!-- Resource Pack (Java) -->
+                                    <ui:Card Padding="24" Margin="0,0,0,16"
+                                             Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}">
+                                        <StackPanel>
+                                            <Grid Margin="0,0,0,16">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Text="{loc:Tr 'Resource Pack'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,0,0,4"/>
+                                                    <TextBlock Text="{loc:Tr 'The server sends this resource pack to players when they join.'}" Style="{StaticResource SettingsSubtext}" TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <ui:Button Grid.Column="1"
+                                                           Content="{loc:Tr 'Browse Resource Packs'}"
+                                                           Command="{Binding World.BrowseResourcePacksCommand}"
+                                                           Appearance="Primary"
+                                                           Icon="{ui:SymbolIcon Image24}"
+                                                           VerticalAlignment="Center"/>
+                                            </Grid>
+
+                                            <!-- Active Resource Pack -->
+                                            <Border Background="{DynamicResource ControlFillColorDefaultBrush}"
+                                                    BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="6"
+                                                    Padding="14,10"
+                                                    Visibility="{Binding World.HasResourcePack, Converter={StaticResource VisibleIfTrue}}">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Border Grid.Column="0" Width="38" Height="38" CornerRadius="8"
+                                                            Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                            Margin="0,0,12,0" VerticalAlignment="Center">
+                                                        <ui:SymbolIcon Symbol="Image24" FontSize="18" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding World.ResourcePackText}">
+                                                        <TextBlock Text="{Binding World.ResourcePackName}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                                        <TextBlock Text="{loc:Tr 'Sent to players when they join'}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"/>
+                                                    </StackPanel>
+                                                    <ui:Button Grid.Column="2"
+                                                               Content="{loc:Tr 'Remove'}"
+                                                               Command="{Binding World.ClearResourcePackCommand}"
+                                                               Appearance="Danger"
+                                                               Icon="{ui:SymbolIcon Delete20}"
+                                                               VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </Border>
+
+                                            <!-- Empty Resource Pack State -->
+                                            <ui:Card Padding="20" Background="Transparent" BorderThickness="1"
+                                                     BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                                                     Visibility="{Binding World.HasResourcePack, Converter={StaticResource InvertedVisibilityConverter}}">
+                                                <StackPanel HorizontalAlignment="Center">
+                                                    <ui:SymbolIcon Symbol="Image24" FontSize="26" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                                                    <TextBlock Text="{loc:Tr 'No Resource Pack Configured'}" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                    <TextBlock Text="{loc:Tr 'Use Browse Resource Packs to select a pack from Modrinth or CurseForge.'}" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                                                </StackPanel>
+                                            </ui:Card>
+                                        </StackPanel>
+                                    </ui:Card>
+
                                     <ui:Card Padding="24" Margin="0,0,0,16"
                                              Visibility="{Binding IsBedrockSettings, Converter={StaticResource VisibleIfTrue}}">
                                         <StackPanel>
@@ -832,104 +889,333 @@
                         <TabItem Header="{loc:Tr 'World'}">
                             <ScrollViewer x:Name="WorldScrollViewer" VerticalScrollBarVisibility="Auto" Padding="0,0,16,0">
                                 <StackPanel>
-                                    <!-- 1. World Status CardControl -->
-                                    <ui:CardControl Margin="0,0,0,16" Icon="{ui:SymbolIcon Folder24}">
-                                        <ui:CardControl.Header>
+                                    <!-- Full-Width Sub-Page Switcher (Java: World & Files vs Data Packs) -->
+                                    <Grid Margin="0,0,0,16" Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <RadioButton Grid.Column="0"
+                                                     Content="{loc:Tr 'World &amp; Files'}"
+                                                     IsChecked="{Binding World.IsWorldTabSelected, Mode=TwoWay}"
+                                                     GroupName="WorldFilesTabs"
+                                                     Style="{StaticResource {x:Type ToggleButton}}"
+                                                     MinHeight="40"
+                                                     Margin="0,0,8,0"
+                                                     HorizontalAlignment="Stretch"
+                                                     HorizontalContentAlignment="Center"/>
+                                        <RadioButton Grid.Column="1"
+                                                     Content="{loc:Tr 'Data Packs'}"
+                                                     IsChecked="{Binding World.IsDataPacksTabSelected, Mode=TwoWay}"
+                                                     GroupName="WorldFilesTabs"
+                                                     Style="{StaticResource {x:Type ToggleButton}}"
+                                                     MinHeight="40"
+                                                     Margin="8,0,0,0"
+                                                     HorizontalAlignment="Stretch"
+                                                     HorizontalContentAlignment="Center"/>
+                                    </Grid>
+
+                                    <!-- SUB-PAGE 1: WORLD & FILES -->
+                                    <StackPanel Visibility="{Binding World.IsWorldTabSelected, Converter={StaticResource VisibleIfTrue}}">
+                                        <!-- 1. World Status CardControl -->
+                                        <ui:CardControl Margin="0,0,0,16" Icon="{ui:SymbolIcon Folder24}">
+                                            <ui:CardControl.Header>
+                                                <StackPanel>
+                                                    <TextBlock Text="{loc:Tr 'Current World Status'}" FontSize="15" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{Binding World.WorldSizeText}" Style="{StaticResource SettingsSubtext}" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </ui:CardControl.Header>
+                                            <TextBlock Text="{Binding World.WorldStatusText}" Foreground="#A6E3A1" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                                        </ui:CardControl>
+
+                                        <!-- 2. World Generation Settings -->
+                                        <ui:Card Padding="24" Margin="0,0,0,16">
                                             <StackPanel>
-                                                <TextBlock Text="{loc:Tr 'Current World Status'}" FontSize="15" FontWeight="SemiBold"/>
-                                                <TextBlock Text="{Binding World.WorldSizeText}" Style="{StaticResource SettingsSubtext}" Margin="0,2,0,0"/>
+                                                <TextBlock Text="{loc:Tr 'World Generation'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,0,0,16"/>
+                                                <WrapPanel>
+                                                    <StackPanel Width="300" Margin="0,0,24,16">
+                                                        <TextBlock Text="{loc:Tr 'World Generation Seed:'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,8"/>
+                                                        <ui:TextBox Text="{Binding World.Seed, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{loc:Tr 'Leave empty for random'}"/>
+                                                    </StackPanel>
+                                                    <StackPanel Width="300" Visibility="{Binding SupportsJavaWorldGenerator, Converter={StaticResource VisibleIfTrue}}" Margin="0,0,0,16">
+                                                        <TextBlock Text="{loc:Tr 'World Generator Type:'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,8"/>
+                                                        <ComboBox ItemsSource="{Binding World.LevelTypes}" SelectedItem="{Binding World.LevelType, Mode=TwoWay}" HorizontalAlignment="Stretch"/>
+                                                    </StackPanel>
+                                                </WrapPanel>
                                             </StackPanel>
-                                        </ui:CardControl.Header>
-                                        <TextBlock Text="{Binding World.WorldStatusText}" Foreground="#A6E3A1" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                                    </ui:CardControl>
+                                        </ui:Card>
 
-                                    <!-- 2. World Generation Settings -->
-                                    <ui:Card Padding="24" Margin="0,0,0,16">
-                                        <StackPanel>
-                                            <TextBlock Text="{loc:Tr 'World Generation'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,0,0,16"/>
-                                            <WrapPanel>
-                                                <StackPanel Width="300" Margin="0,0,24,16">
-                                                    <TextBlock Text="{loc:Tr 'World Generation Seed:'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,8"/>
-                                                    <ui:TextBox Text="{Binding World.Seed, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="{loc:Tr 'Leave empty for random'}"/>
-                                                </StackPanel>
-                                                <StackPanel Width="300" Visibility="{Binding SupportsJavaWorldGenerator, Converter={StaticResource VisibleIfTrue}}" Margin="0,0,0,16">
-                                                    <TextBlock Text="{loc:Tr 'World Generator Type:'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,8"/>
-                                                    <ComboBox ItemsSource="{Binding World.LevelTypes}" SelectedItem="{Binding World.LevelType, Mode=TwoWay}" HorizontalAlignment="Stretch"/>
-                                                </StackPanel>
-                                            </WrapPanel>
-                                        </StackPanel>
-                                    </ui:Card>
+                                        <!-- 3. File Management -->
+                                        <ui:Card Padding="24" Margin="0,0,0,16">
+                                            <StackPanel>
+                                                <TextBlock Text="{loc:Tr 'File Management'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,0,0,4"/>
+                                                <TextBlock Text="{loc:Tr 'Import a new map from the web or wipe your existing data to start fresh.'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,16"/>
+                                                <WrapPanel Orientation="Horizontal">
+                                                    <ui:Button Content="{Binding World.ImportWorldButtonText}" Command="{Binding World.UploadWorldCommand}" Appearance="Primary" Margin="0,0,12,0" Icon="{ui:SymbolIcon ArrowUpload24}"/>
+                                                    <ui:Button Content="{loc:Tr 'Browse Maps'}" Command="{Binding World.BrowseMapsCommand}" Appearance="Secondary" Icon="{ui:SymbolIcon Globe24}" ToolTip="{loc:Tr 'Find community maps on minecraftmaps.com'}" Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}" Margin="0,0,12,0"/>
+                                                    <ui:Button Content="{loc:Tr 'Wipe World Data'}" Command="{Binding World.DeleteWorldCommand}" Appearance="Danger" Margin="0,0,0,0" Icon="{ui:SymbolIcon Delete24}"/>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </ui:Card>
+                                    </StackPanel>
 
-                                    <!-- 3. File Management -->
-                                    <ui:Card Padding="24" Margin="0,0,0,16">
-                                        <StackPanel>
-                                            <TextBlock Text="{loc:Tr 'File Management'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,0,0,4"/>
-                                            <TextBlock Text="{loc:Tr 'Import a new map from the web or wipe your existing data to start fresh.'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,16"/>
-                                            <WrapPanel Orientation="Horizontal">
-                                                <ui:Button Content="{Binding World.ImportWorldButtonText}" Command="{Binding World.UploadWorldCommand}" Appearance="Primary" Margin="0,0,12,0" Icon="{ui:SymbolIcon ArrowUpload24}"/>
-                                                <ui:Button Content="{loc:Tr 'Browse Maps'}" Command="{Binding World.BrowseMapsCommand}" Appearance="Secondary" Icon="{ui:SymbolIcon Globe24}" ToolTip="{loc:Tr 'Find community maps on minecraftmaps.com'}" Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}" Margin="0,0,12,0"/>
-                                                <ui:Button Content="{loc:Tr 'Browse Data Packs'}" Command="{Binding World.BrowseDataPacksCommand}" Appearance="Secondary" Icon="{ui:SymbolIcon Puzzlepiece24}" Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}" Margin="0,0,12,0"/>
-                                                <ui:Button Content="{loc:Tr 'Browse Resource Packs'}" Command="{Binding World.BrowseResourcePacksCommand}" Appearance="Secondary" Icon="{ui:SymbolIcon Image24}" Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}" Margin="0,0,12,0"/>
-                                                <ui:Button Content="{loc:Tr 'Wipe World Data'}" Command="{Binding World.DeleteWorldCommand}" Appearance="Danger" Margin="0,0,0,0" Icon="{ui:SymbolIcon Delete24}"/>
-                                            </WrapPanel>
-                                        </StackPanel>
-                                    </ui:Card>
+                                    <!-- SUB-PAGE 2: DATA PACKS (Java) -->
+                                    <StackPanel Visibility="{Binding World.IsDataPacksTabSelected, Converter={StaticResource VisibleIfTrue}}">
+                                        <!-- Search and Sort Control Bar (matching Addons page) -->
+                                        <Grid Margin="4,0,4,16">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="220"/>
+                                            </Grid.ColumnDefinitions>
 
-                                    <!-- 4. Data Packs & Resource Pack (Java) -->
-                                    <ui:Card Padding="24" Margin="0,0,0,16" Visibility="{Binding IsJavaSettings, Converter={StaticResource VisibleIfTrue}}">
-                                        <StackPanel>
-                                            <TextBlock Text="{loc:Tr 'Data Packs'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,0,0,4"/>
-                                            <TextBlock Text="{loc:Tr 'Packs installed in this world. Disable, update or remove them without opening the folder. The server must be stopped.'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,12"/>
-                                            <TextBlock Text="{loc:Tr 'No data packs installed. Use Browse Data Packs to add some.'}" Margin="0,0,0,12">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource SettingsSubtext}">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding World.HasDataPacks}" Value="False">
-                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
-                                            <ItemsControl ItemsSource="{Binding World.DataPacks}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid Margin="0,0,0,8">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*"/>
-                                                                <ColumnDefinition Width="Auto"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                                                                <TextBlock Text="{Binding StatusText}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                                            </StackPanel>
-                                                            <StackPanel Grid.Column="1" Orientation="Horizontal">
-                                                                <ui:Button Content="{loc:Tr 'Update'}" Command="{Binding UpdateCommand}" Appearance="Primary" Margin="0,0,8,0"
-                                                                           Visibility="{Binding HasUpdate, Converter={StaticResource VisibleIfTrue}}"/>
-                                                                <ui:Button Content="{Binding ToggleText}" Command="{Binding ToggleCommand}" Appearance="Secondary" Margin="0,0,8,0"/>
-                                                                <ui:Button Content="{loc:Tr 'Remove'}" Command="{Binding RemoveCommand}" Appearance="Danger"/>
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
+                                            <ui:TextBox x:Name="DataPacksSearchTextBox"
+                                                        Text="{Binding World.DataPackSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                                        PlaceholderText="{loc:Tr 'Search data packs...'}"
+                                                        Icon="{ui:SymbolIcon Search20}"
+                                                        Margin="0,0,12,0"
+                                                        VerticalAlignment="Center"/>
 
-                                            <TextBlock Text="{loc:Tr 'Resource Pack'}" Style="{StaticResource SettingsHeader}" FontSize="18" Margin="0,16,0,4"/>
-                                            <TextBlock Text="{loc:Tr 'The server sends this resource pack to players when they join.'}" Style="{StaticResource SettingsSubtext}" Margin="0,0,0,12"/>
-                                            <Grid Visibility="{Binding World.HasResourcePack, Converter={StaticResource VisibleIfTrue}}">
+                                            <Grid Grid.Column="1" VerticalAlignment="Center">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{loc:Tr 'Sort:'}" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                <ComboBox Grid.Column="1"
+                                                          ItemsSource="{Binding World.DataPackSortOptions}"
+                                                          SelectedItem="{Binding World.SelectedDataPackSortOption}"
+                                                          VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Grid>
+
+                                        <ui:Card Visibility="{Binding World.ShowServerRunningDataPackMessage, Converter={StaticResource VisibleIfTrue}}"
+                                                 Background="#2A2535" BorderBrush="#CBA6F7" BorderThickness="1"
+                                                 Margin="4,0,4,16" Padding="12">
+                                            <StackPanel Orientation="Horizontal">
+                                                <ui:SymbolIcon Symbol="Info24" Foreground="#CBA6F7" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding World.ServerRunningDataPackMessage}" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Foreground="#CBA6F7" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </ui:Card>
+
+                                        <!-- Data Packs Action Card (matching Addons page) -->
+                                        <ui:Card Margin="0,0,0,16" Padding="20">
+                                            <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*"/>
                                                     <ColumnDefinition Width="Auto"/>
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0" ToolTip="{Binding World.ResourcePackText}">
-                                                    <TextBlock Text="{Binding World.ResourcePackName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                                                    <TextBlock Text="{loc:Tr 'Sent to players when they join'}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                                                    <ui:Button Content="{loc:Tr 'Local File'}"
+                                                               Command="{Binding World.ImportLocalDataPackCommand}"
+                                                               Appearance="Secondary"
+                                                               Margin="0,0,12,0"
+                                                               Icon="{ui:SymbolIcon Add20}"/>
+                                                    <ui:Button Content="{loc:Tr 'Data Pack Marketplace'}"
+                                                               Command="{Binding World.BrowseDataPacksCommand}"
+                                                               Appearance="Primary"
+                                                               Icon="{ui:SymbolIcon Globe20}"/>
                                                 </StackPanel>
-                                                <ui:Button Grid.Column="1" Content="{loc:Tr 'Remove'}" Command="{Binding World.ClearResourcePackCommand}" Appearance="Danger"/>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{loc:Tr 'The server must be stopped to modify data packs.'}"
+                                                           VerticalAlignment="Center"
+                                                           FontSize="12"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                                             </Grid>
-                                        </StackPanel>
-                                    </ui:Card>
+                                        </ui:Card>
+
+                                        <TextBlock Text="{loc:Tr 'Installed Data Packs'}" Style="{StaticResource SettingsHeader}" Margin="4,0,0,12"/>
+
+                                        <!-- Installed Data Packs List (matching Addons card layout) -->
+                                        <ItemsControl ItemsSource="{Binding World.DataPacks}"
+                                                      Visibility="{Binding World.HasDataPacks, Converter={StaticResource VisibleIfTrue}}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <ui:Card Margin="0,0,0,10" Padding="16,12" ToolTip="{Binding FileName}">
+                                                        <ui:Card.ContextMenu>
+                                                            <ContextMenu Opened="AddonContextMenu_Opened">
+                                                                <MenuItem Header="{Binding ToggleActionLabel}"
+                                                                          Command="{Binding ToggleCommand}">
+                                                                    <MenuItem.Icon>
+                                                                        <ui:SymbolIcon Symbol="Power20"/>
+                                                                    </MenuItem.Icon>
+                                                                </MenuItem>
+                                                                <MenuItem Header="{loc:Tr 'Update'}"
+                                                                          Command="{Binding UpdateCommand}">
+                                                                    <MenuItem.Icon>
+                                                                        <ui:SymbolIcon Symbol="ArrowSync20"/>
+                                                                    </MenuItem.Icon>
+                                                                    <MenuItem.Style>
+                                                                        <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            <Setter Property="IsEnabled" Value="True"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding HasUpdate}" Value="True">
+                                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding IsUpdating}" Value="True">
+                                                                                    <Setter Property="IsEnabled" Value="False"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </MenuItem.Style>
+                                                                </MenuItem>
+                                                                <MenuItem Header="{loc:Tr 'Open Folder'}"
+                                                                          Command="{Binding OpenFolderCommand}">
+                                                                    <MenuItem.Icon>
+                                                                        <ui:SymbolIcon Symbol="FolderOpen20"/>
+                                                                    </MenuItem.Icon>
+                                                                </MenuItem>
+                                                                <Separator/>
+                                                                <MenuItem Header="{loc:Tr 'Delete'}"
+                                                                          Command="{Binding RemoveCommand}">
+                                                                    <MenuItem.Icon>
+                                                                        <ui:SymbolIcon Symbol="Delete20" Foreground="#F38BA8"/>
+                                                                    </MenuItem.Icon>
+                                                                </MenuItem>
+                                                            </ContextMenu>
+                                                        </ui:Card.ContextMenu>
+                                                        <Grid>
+                                                            <Grid.Style>
+                                                                <Style TargetType="Grid">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding IsDisabled}" Value="True">
+                                                                            <Setter Property="Opacity" Value="0.6"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Grid.Style>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                                <ColumnDefinition Width="*"/>
+                                                                <ColumnDefinition Width="Auto"/>
+                                                            </Grid.ColumnDefinitions>
+
+                                                            <!-- Icon -->
+                                                            <Border Grid.Column="0" Width="40" Height="40" CornerRadius="6"
+                                                                    Background="{DynamicResource ControlAltFillColorTertiaryBrush}"
+                                                                    Margin="0,0,16,0" VerticalAlignment="Center" ClipToBounds="True">
+                                                                <Image Source="{Binding Icon}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            </Border>
+
+                                                            <!-- Info -->
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                                <StackPanel Orientation="Horizontal">
+                                                                    <TextBlock Text="{Binding DisplayName}" FontWeight="Bold" FontSize="14" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                    <Border Visibility="{Binding IsDisabled, Converter={StaticResource VisibleIfTrue}}"
+                                                                            Background="#4F4F4F" CornerRadius="4" Margin="8,0,0,0" Padding="6,2" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{loc:Tr 'Disabled'}" FontSize="10" FontWeight="Bold" Foreground="White"/>
+                                                                    </Border>
+                                                                </StackPanel>
+
+                                                                <!-- Subtitle: Type · Version · MC Version · Source -->
+                                                                <WrapPanel Margin="0,4,0,0" VerticalAlignment="Center">
+                                                                    <Border Background="{DynamicResource ControlAltFillColorTertiaryBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                                                                        <TextBlock Text="{Binding PackTypeLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                                                    </Border>
+                                                                    <StackPanel Orientation="Horizontal" Visibility="{Binding HasVersion, Converter={StaticResource VisibleIfTrue}}">
+                                                                        <TextBlock Text="{loc:Tr 'v'}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                                        <TextBlock Text="{Binding Version}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                                        <TextBlock Text=" • " FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                                                    </StackPanel>
+                                                                    <StackPanel Orientation="Horizontal" Visibility="{Binding HasMinecraftVersion, Converter={StaticResource VisibleIfTrue}}">
+                                                                        <TextBlock Text="MC " FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                                        <TextBlock Text="{Binding MinecraftVersion}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                                        <TextBlock Text=" • " FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}"/>
+                                                                    </StackPanel>
+                                                                    <Border Background="{DynamicResource ControlAltFillColorTertiaryBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,6,0">
+                                                                        <TextBlock Text="{Binding SourceLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                                                    </Border>
+                                                                    <Border Background="{DynamicResource ControlAltFillColorTertiaryBrush}" CornerRadius="4" Padding="6,2" Margin="0,0,6,0"
+                                                                            Visibility="{Binding ShowIncompatibleBadge, Converter={StaticResource VisibleIfTrue}}"
+                                                                            ToolTip="{Binding IncompatibleToolTip}"
+                                                                            Cursor="Help">
+                                                                        <ui:SymbolIcon Symbol="Warning12" Foreground="#F9E2AF" FontSize="11" VerticalAlignment="Center"/>
+                                                                    </Border>
+                                                                </WrapPanel>
+                                                            </StackPanel>
+
+                                                            <!-- Action buttons -->
+                                                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                                                <ui:ProgressRing IsIndeterminate="True" Width="18" Height="18" Margin="0,0,8,0">
+                                                                    <ui:ProgressRing.Style>
+                                                                        <Style TargetType="ui:ProgressRing">
+                                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsUpdating}" Value="True">
+                                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </ui:ProgressRing.Style>
+                                                                </ui:ProgressRing>
+                                                                <ui:Button Content="{loc:Tr 'Update'}" Command="{Binding UpdateCommand}" Appearance="Primary" Icon="{ui:SymbolIcon ArrowSync20}" Margin="0,0,8,0"
+                                                                           Visibility="{Binding HasUpdate, Converter={StaticResource VisibleIfTrue}}"/>
+                                                                <ui:ToggleSwitch IsChecked="{Binding IsEnabled, Mode=OneWay}"
+                                                                                 Command="{Binding ToggleCommand}"
+                                                                                 IsEnabled="{Binding CanToggle}"
+                                                                                 ToolTip="{Binding ToggleToolTip}"
+                                                                                 OnContent="" OffContent="" Content=""
+                                                                                 VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                <ui:Button Appearance="Secondary" VerticalAlignment="Center"
+                                                                           Icon="{ui:SymbolIcon MoreVertical20}"
+                                                                           ToolTip="{loc:Tr 'More options'}"
+                                                                           Click="BtnAddonMoreOptions_Click">
+                                                                    <ui:Button.ContextMenu>
+                                                                        <ContextMenu Opened="AddonContextMenu_Opened">
+                                                                            <MenuItem Header="{loc:Tr 'Update'}"
+                                                                                      Command="{Binding UpdateCommand}">
+                                                                                <MenuItem.Icon>
+                                                                                    <ui:SymbolIcon Symbol="ArrowSync20"/>
+                                                                                </MenuItem.Icon>
+                                                                                <MenuItem.Style>
+                                                                                    <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                        <Setter Property="IsEnabled" Value="True"/>
+                                                                                        <Style.Triggers>
+                                                                                            <DataTrigger Binding="{Binding HasUpdate}" Value="True">
+                                                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                                            </DataTrigger>
+                                                                                            <DataTrigger Binding="{Binding IsUpdating}" Value="True">
+                                                                                                <Setter Property="IsEnabled" Value="False"/>
+                                                                                            </DataTrigger>
+                                                                                        </Style.Triggers>
+                                                                                    </Style>
+                                                                                </MenuItem.Style>
+                                                                            </MenuItem>
+                                                                            <MenuItem Header="{loc:Tr 'Open Folder'}"
+                                                                                      Command="{Binding OpenFolderCommand}">
+                                                                                <MenuItem.Icon>
+                                                                                    <ui:SymbolIcon Symbol="FolderOpen20"/>
+                                                                                </MenuItem.Icon>
+                                                                            </MenuItem>
+                                                                            <Separator/>
+                                                                            <MenuItem Header="{loc:Tr 'Delete'}"
+                                                                                      Command="{Binding RemoveCommand}">
+                                                                                <MenuItem.Icon>
+                                                                                    <ui:SymbolIcon Symbol="Delete20" Foreground="#F38BA8"/>
+                                                                                </MenuItem.Icon>
+                                                                            </MenuItem>
+                                                                        </ContextMenu>
+                                                                    </ui:Button.ContextMenu>
+                                                                </ui:Button>
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </ui:Card>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- Empty Data Packs State -->
+                                        <ui:Card Padding="28" Background="Transparent" BorderThickness="1"
+                                                 BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                                                 Visibility="{Binding World.HasDataPacks, Converter={StaticResource InvertedVisibilityConverter}}">
+                                            <StackPanel HorizontalAlignment="Center">
+                                                <ui:SymbolIcon Symbol="Puzzlepiece24" FontSize="28" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                                <TextBlock Text="{loc:Tr 'No Data Packs Installed'}" FontSize="14" FontWeight="SemiBold" HorizontalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                <TextBlock Text="{loc:Tr 'Use Browse Data Packs to add data packs to this world.'}" FontSize="12" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+                                            </StackPanel>
+                                        </ui:Card>
+                                    </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
                         </TabItem>

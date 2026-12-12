@@ -377,9 +377,10 @@ namespace PocketMC.Desktop.Features.Settings
                     string? bindingPath = binding?.Path?.Path;
 
                     bool isSearchBox = textBox == AddonsSearchTextBox
+                        || textBox == DataPacksSearchTextBox
                         || textBox.DataContext is SettingsAddonsVM
                         || (ViewModel != null && ReferenceEquals(textBox.DataContext, ViewModel.Addons))
-                        || bindingPath is "Addons.SearchText" or "SearchText";
+                        || bindingPath is "Addons.SearchText" or "SearchText" or "World.DataPackSearchText" or "DataPackSearchText";
 
                     if (!isSearchBox && ViewModel?.SaveCommand.CanExecute(null) == true)
                     {
