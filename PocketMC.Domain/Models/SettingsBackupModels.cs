@@ -39,6 +39,7 @@ namespace PocketMC.Domain.Models
         public string? CustomBackgroundImagePath { get; set; }
         public bool HasMigratedToGreenWallpaperBlurTheme { get; set; }
         public bool HasMigratedToDefaultImageWallpaper { get; set; }
+        public int UiScaling { get; set; } = 100;
     }
 
     public class StoragePathsBackupData

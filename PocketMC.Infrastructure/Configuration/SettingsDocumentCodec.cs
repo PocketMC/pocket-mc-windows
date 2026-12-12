@@ -42,7 +42,8 @@ internal static class SettingsDocumentCodec
                 nameof(AppSettings.WindowBackdrop), nameof(AppSettings.AccentColorMode),
                 nameof(AppSettings.CustomAccentColor), nameof(AppSettings.HasMigratedToGreenWallpaperBlurTheme),
                 nameof(AppSettings.HasMigratedToDefaultImageWallpaper), nameof(AppSettings.CustomBackgroundImagePath),
-                nameof(AppSettings.WallpaperBlurRadius), nameof(AppSettings.WallpaperTintOpacity)
+                nameof(AppSettings.WallpaperBlurRadius), nameof(AppSettings.WallpaperTintOpacity),
+                nameof(AppSettings.UiScaling)
             ],
             ["window"] =
             [
@@ -173,7 +174,7 @@ internal static class SettingsDocumentCodec
             }
         }
 
-        flat[nameof(AppSettings.SchemaVersion)] = 2;
+        flat[nameof(AppSettings.SchemaVersion)] = 3;
         return flat;
     }
 

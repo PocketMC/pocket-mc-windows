@@ -30,6 +30,7 @@ using PocketMC.Infrastructure.News;
 using PocketMC.Infrastructure;
 using PocketMC.Domain.Storage;
 using PocketMC.Infrastructure.OS;
+using PocketMC.Domain.Models;
 using Wpf.Ui.Controls;
 
 namespace PocketMC.Desktop.Features.Shell;
@@ -217,12 +218,13 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
             var dpi = VisualTreeHelper.GetDpi(this);
             if (dpi.DpiScaleX > 0 && dpi.DpiScaleY > 0)
             {
-                double invScaleX = 1.0 / dpi.DpiScaleX;
-                double invScaleY = 1.0 / dpi.DpiScaleY;
+                double userFactor = GetUiScalingFactor();
+                double scaleX = (1.0 / dpi.DpiScaleX) * userFactor;
+                double scaleY = (1.0 / dpi.DpiScaleY) * userFactor;
 
-                if (Math.Abs(invScaleX - 1.0) > 0.001 || Math.Abs(invScaleY - 1.0) > 0.001)
+                if (Math.Abs(scaleX - 1.0) > 0.001 || Math.Abs(scaleY - 1.0) > 0.001)
                 {
-                    RootLayoutGrid.LayoutTransform = new ScaleTransform(invScaleX, invScaleY);
+                    RootLayoutGrid.LayoutTransform = new ScaleTransform(scaleX, scaleY);
                 }
                 else
                 {
@@ -233,6 +235,37 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Failed to apply DPI scaling isolation.");
+        }
+    }
+
+    private double GetUiScalingFactor()
+    {
+        try
+        {
+            var applicationState = _serviceProvider.GetService<ApplicationState>();
+            if (applicationState?.Settings is AppSettings settings &&
+                settings.UiScaling > 0)
+            {
+                return settings.UiScaling / 100.0;
+            }
+        }
+        catch
+        {
+            // Fallback to 1.0 if settings are unavailable
+        }
+
+        return 1.0;
+    }
+
+    public void ApplyUiScaling()
+    {
+        try
+        {
+            UpdateDpiScalingIsolation();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to apply UI scaling.");
         }
     }
 

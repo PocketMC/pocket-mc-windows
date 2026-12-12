@@ -42,7 +42,7 @@ public sealed class SettingsDocumentCodecTests
         Assert.Equal("dpapi:v2:protected-curseforge", document["marketplace"]!["curseForgeApiKey"]!.GetValue<string>());
         Assert.Equal("dpapi:v1:protected-discord", document["discord"]!["discordApiKey"]!.GetValue<string>());
         Assert.Equal(settings.AppRootPath, document[nameof(AppSettings.AppRootPath)]!.GetValue<string>());
-        Assert.Equal(2, document[nameof(AppSettings.SchemaVersion)]!.GetValue<int>());
+        Assert.Equal(3, document[nameof(AppSettings.SchemaVersion)]!.GetValue<int>());
     }
 
     [Fact]

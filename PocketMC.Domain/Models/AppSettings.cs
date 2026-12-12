@@ -16,7 +16,7 @@ namespace PocketMC.Domain.Models
 
     public class AppSettings
     {
-        public int SchemaVersion { get; set; } = 2;
+        public int SchemaVersion { get; set; } = 3;
         public string? AppRootPath { get; set; }
         public string? PlayitConfigDirectory { get; set; }
         public string? PlayitVersion { get; set; }
@@ -43,6 +43,8 @@ namespace PocketMC.Domain.Models
         public string? CustomBackgroundImagePath { get; set; }
         public double WallpaperBlurRadius { get; set; } = 80.0;
         public double WallpaperTintOpacity { get; set; } = 0.72;
+        /// <summary>User-configured UI scaling percentage (75–200). Applied on top of system DPI isolation.</summary>
+        public int UiScaling { get; set; } = 100;
         public string? CurseForgeApiKey { get; set; }
 
         // Optional ongoing telemetry. The one-time installation/country report is required.

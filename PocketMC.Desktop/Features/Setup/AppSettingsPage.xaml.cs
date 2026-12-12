@@ -204,6 +204,7 @@ namespace PocketMC.Desktop.Features.Setup
             UpdateCustomBackgroundPanelVisibility();
             UpdateCustomBackgroundUI();
             InitializeWallpaperEffects();
+            InitializeUiScaling();
             InitializeAccentColorSection();
 
             // Set initial state
@@ -1063,6 +1064,21 @@ namespace PocketMC.Desktop.Features.Setup
             }
         }
 
+        private void InitializeUiScaling()
+        {
+            var settings = _applicationState.Settings;
+            int scaling = Math.Clamp(settings.UiScaling, 75, 200);
+
+            if (UiScalingSlider != null)
+            {
+                UiScalingSlider.Value = scaling;
+            }
+            if (UiScalingValueText != null)
+            {
+                UiScalingValueText.Text = $"{scaling}%";
+            }
+        }
+
         private static string FormatBlurText(double radius)
         {
             return radius <= 0.5 ? "Off (0 px)" : $"{Math.Round(radius):F0} px";
@@ -1160,6 +1176,50 @@ namespace PocketMC.Desktop.Features.Setup
             if (Window.GetWindow(this) as MainWindow is MainWindow mainWin)
             {
                 mainWin.RequestMicaUpdate();
+            }
+        }
+
+        private void UiScalingSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (UiScalingValueText != null)
+            {
+                UiScalingValueText.Text = $"{Math.Round(e.NewValue):F0}%";
+            }
+
+            if (_isInitializing) return;
+
+            var settings = _applicationState.Settings;
+            int newValue = (int)Math.Round(e.NewValue);
+            if (settings.UiScaling == newValue) return;
+
+            int previous = settings.UiScaling;
+            settings.UiScaling = newValue;
+
+            try
+            {
+                _settingsManager.Save(settings);
+
+                if (Window.GetWindow(this) is MainWindow mainWin)
+                {
+                    mainWin.ApplyUiScaling();
+                }
+            }
+            catch (Exception ex)
+            {
+                settings.UiScaling = previous;
+                if (UiScalingSlider != null)
+                {
+                    UiScalingSlider.Value = previous;
+                }
+                if (UiScalingValueText != null)
+                {
+                    UiScalingValueText.Text = $"{previous}%";
+                }
+
+                _dialogService.ShowMessage(
+                    "Settings Error",
+                    L.F("Could not update UI scaling setting:\n{0}", ex.Message),
+                    DialogType.Error);
             }
         }
 
