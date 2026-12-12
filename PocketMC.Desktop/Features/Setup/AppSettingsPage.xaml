@@ -576,6 +576,7 @@
                             </StackPanel>
 
                             <ComboBox x:Name="UiScalingCombo"
+                                      Grid.Column="1"
                                       Width="120"
                                       VerticalAlignment="Center"
                                       SelectionChanged="UiScalingCombo_SelectionChanged"/>
