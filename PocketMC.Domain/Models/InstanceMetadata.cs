@@ -66,6 +66,12 @@ namespace PocketMC.Domain.Models
         /// <summary>When true, automatically check and update marketplace addons when the server starts.</summary>
         public bool AutoUpdateAddons { get; set; } = false;
 
+        /// <summary>When true, automatically check and update marketplace data packs when the server starts.</summary>
+        public bool AutoUpdateDataPacks { get; set; } = false;
+
+        /// <summary>When true, automatically check and update the configured server resource pack when the server starts.</summary>
+        public bool AutoUpdateResourcePack { get; set; } = false;
+
         /// <summary>When true, this instance was created from a Modpack. Addon lifecycle and instance updates are disabled.</summary>
         public bool IsModpack { get; set; } = false;
 

@@ -131,7 +131,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                     return;
                 }
 
-                if (vm.Metadata.AutoUpdateAddons)
+                if (vm.Metadata.AutoUpdateAddons || vm.Metadata.AutoUpdateDataPacks || vm.Metadata.AutoUpdateResourcePack)
                 {
                     try
                     {
@@ -139,13 +139,13 @@ namespace PocketMC.Desktop.Features.Dashboard
                         var instancePath = _registry.GetPath(vm.Id);
                         if (instancePath != null)
                         {
-                            vm.StateTextOverride = L.T("⚙ Checking mods/plugins Updates...");
+                            vm.StateTextOverride = L.T("⚙ Checking updates...");
                             await autoUpdateService.CheckAndPromptUpdatesAsync(vm.Metadata, instancePath);
                         }
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogWarning(ex, "Failed to run addon auto-updater for {ServerName}.", vm.Name);
+                        _logger.LogWarning(ex, "Failed to run addon/data pack auto-updater for {ServerName}.", vm.Name);
                     }
                     finally
                     {

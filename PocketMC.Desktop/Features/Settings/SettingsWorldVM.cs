@@ -17,12 +17,16 @@ using PocketMC.Desktop.Core.Mvvm;
 using PocketMC.Application.Services.Instances;
 using PocketMC.Infrastructure.Instances;
 
+using PocketMC.Infrastructure;
+using PocketMC.Desktop.Infrastructure;
 using PocketMC.Infrastructure.Marketplace;
 using PocketMC.Application.Services.Mods;
 using System.Linq;
 
 namespace PocketMC.Desktop.Features.Settings
 {
+    public readonly record struct UpdateCheckDialogOutcome(bool ProceedToUpdate, bool UpdatesFound, bool IsCancelled);
+
     public class SettingsWorldVM : ViewModelBase
     {
         private string _serverDir;
@@ -113,7 +117,53 @@ namespace PocketMC.Desktop.Features.Settings
         public ICommand BrowseMapsCommand { get; }
         public ICommand BrowseDataPacksCommand { get; }
         public ICommand ImportLocalDataPackCommand { get; }
+        public ICommand UpdateAllDataPacksCommand { get; }
         public ICommand BrowseResourcePacksCommand { get; }
+        public ICommand ImportLocalResourcePackCommand { get; }
+        public ICommand ToggleResourcePackCommand { get; }
+        public ICommand CheckResourcePackUpdateCommand { get; }
+
+        private bool _autoUpdateResourcePack;
+        public bool AutoUpdateResourcePack
+        {
+            get => _autoUpdateResourcePack;
+            set
+            {
+                if (SetProperty(ref _autoUpdateResourcePack, value))
+                {
+                    _markDirty();
+                }
+            }
+        }
+
+        private bool _autoUpdateDataPacks;
+        public bool AutoUpdateDataPacks
+        {
+            get => _autoUpdateDataPacks;
+            set
+            {
+                if (SetProperty(ref _autoUpdateDataPacks, value))
+                {
+                    _markDirty();
+                }
+            }
+        }
+
+        private bool _isUpdatingAllDataPacks;
+        public bool IsUpdatingAllDataPacks
+        {
+            get => _isUpdatingAllDataPacks;
+            set
+            {
+                if (SetProperty(ref _isUpdatingAllDataPacks, value))
+                {
+                    CommandManager.InvalidateRequerySuggested();
+                }
+            }
+        }
+
+        internal Func<IReadOnlyList<AddonUpdateCheckRowViewModel>, Task<UpdateCheckDialogOutcome>>? CustomUpdateCheckDialogRunner { get; set; }
+        internal Func<IReadOnlyList<AddonUpdateRowViewModel>, Func<AddonUpdateRowViewModel, IProgress<DownloadProgress>, CancellationToken, Task>, Task<bool>>? CustomBatchUpdateDialogRunner { get; set; }
 
         private readonly IAppNavigationService _navigationService;
         private readonly IServiceProvider _serviceProvider;
@@ -160,8 +210,16 @@ namespace PocketMC.Desktop.Features.Settings
             BrowseMapsCommand = new RelayCommand(_ => BrowseMaps());
             BrowseDataPacksCommand = new RelayCommand(_ => BrowseDataPacks());
             ImportLocalDataPackCommand = new RelayCommand(async _ => await ImportLocalDataPacksAsync());
+            UpdateAllDataPacksCommand = new RelayCommand(
+                async _ => await UpdateAllDataPacksAsync(),
+                _ => !_isUpdatingAllDataPacks && DataPacks.Any(d => d.IsTracked));
             BrowseResourcePacksCommand = new RelayCommand(_ => BrowseResourcePacks());
-            ClearResourcePackCommand = new RelayCommand(_ => ClearResourcePack());
+            ImportLocalResourcePackCommand = new RelayCommand(async _ => await ImportLocalResourcePackAsync());
+            ToggleResourcePackCommand = new RelayCommand(async _ => await ToggleResourcePackAsync());
+            CheckResourcePackUpdateCommand = new RelayCommand(
+                async _ => await CheckResourcePackUpdateAsync(),
+                _ => HasResourcePack && IsResourcePackEnabled && !_isUpdatingResourcePack);
+            ClearResourcePackCommand = new RelayCommand(async _ => await DeleteResourcePackAsync(), _ => HasResourcePack);
         }
 
         /// <summary>
@@ -275,7 +333,7 @@ namespace PocketMC.Desktop.Features.Settings
                     provider,
                     projectId,
                     _mcVersion,
-                    ResourcePackText,
+                    ActiveResourcePackUrl,
                     _metadata.Compatibility);
 
                 var rootResolved = resolved.FirstOrDefault();
@@ -342,7 +400,17 @@ namespace PocketMC.Desktop.Features.Settings
                 var item = row.ResolvedItem;
                 if (string.Equals(item.ProjectType, "resourcepack", StringComparison.OrdinalIgnoreCase))
                 {
-                    await _dispatcher.InvokeAsync(() => SetResourcePack(item.DownloadUrl, item.Sha1Hash ?? string.Empty));
+                    await _dispatcher.InvokeAsync(async () => await ApplyResourcePackSelectionAsync(new ResourcePackSelection(
+                        DownloadUrl: item.DownloadUrl,
+                        Sha1Hash: item.Sha1Hash ?? string.Empty,
+                        FileName: item.FileName,
+                        DisplayName: !string.IsNullOrWhiteSpace(item.ProjectTitle) ? item.ProjectTitle : item.FileName,
+                        Provider: item.Provider,
+                        ProjectId: item.ProjectId,
+                        VersionId: item.VersionId,
+                        VersionName: item.VersionName,
+                        MinecraftVersion: _mcVersion == "*" ? null : _mcVersion,
+                        IconUrl: item.IconUrl)));
                     progress.Report(new DownloadProgress { BytesRead = 100, TotalBytes = 100 });
                     return;
                 }
@@ -381,16 +449,27 @@ namespace PocketMC.Desktop.Features.Settings
 
         private void BrowseResourcePacks()
         {
-            // Modrinth download URLs contain the project id, so the pack currently set on the server can be recognised.
             var page = ActivatorUtilities.CreateInstance<MapBrowserPage>(_serviceProvider, _mcVersion, MarketplacePackKind.ResourcePack, _metadata.ServerType,
-                new Func<string, string, bool>((provider, id) => provider == "Modrinth" && HasResourcePack && ResourcePackText.Contains($"/data/{id}/")));
-            page.OnResourcePackSelected += (url, sha1) =>
+                new Func<string, string, bool>((provider, id) =>
+                    HasResourcePack &&
+                    ((!string.IsNullOrWhiteSpace(_resourcePackState?.Provider) &&
+                      _resourcePackState.Provider.Equals(provider, StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(_resourcePackState.ProjectId, id, StringComparison.OrdinalIgnoreCase)) ||
+                     (provider == "Modrinth" && ResourcePackText.Contains($"/data/{id}/", StringComparison.OrdinalIgnoreCase)))));
+            ResourcePackSelection? pendingMetadata = null;
+            page.OnResourcePackMetadataSelected += selection => pendingMetadata = selection;
+            page.OnResourcePackSelected += async (url, sha1) =>
             {
                 try
                 {
                     if (_isRunningCheck()) throw new InvalidOperationException(L.T("Stop the server before changing its resource pack."));
+                    var selection = pendingMetadata ?? new ResourcePackSelection(
+                        DownloadUrl: url,
+                        Sha1Hash: sha1 ?? "",
+                        FileName: ExtractResourcePackFileName(url),
+                        DisplayName: Path.GetFileNameWithoutExtension(ExtractResourcePackFileName(url)));
                     // Java servers push a resource pack to players by URL, so we point server.properties at it.
-                    SetResourcePack(url, sha1 ?? "");
+                    await ApplyResourcePackSelectionAsync(selection);
                     _dialogService.ShowMessage(L.T("Resource Pack Set"), L.T("server.properties now points at this resource pack. Start the server to apply it."), DialogType.Information);
                 }
                 catch (Exception ex)
@@ -399,6 +478,147 @@ namespace PocketMC.Desktop.Features.Settings
                 }
             };
             _navigationService.NavigateToDetailPage(page, L.T("Resource Packs"), DetailRouteKind.PluginBrowser, DetailBackNavigation.PreviousDetail);
+        }
+
+        private async Task ImportLocalResourcePackAsync()
+        {
+            if (_localImportGate.CurrentCount == 0)
+            {
+                return;
+            }
+
+            string? file = await _dialogService.OpenFileDialogAsync(
+                L.T("Select Resource Pack"),
+                "Resource Pack Archives (*.zip)|*.zip");
+            if (string.IsNullOrWhiteSpace(file))
+            {
+                return;
+            }
+
+            await ImportLocalResourcePackFileAsync(file);
+        }
+
+        internal async Task ImportLocalResourcePackFileAsync(string filePath, ModrinthService? modrinthOverride = null)
+        {
+            if (!await _localImportGate.WaitAsync(0))
+            {
+                return;
+            }
+
+            try
+            {
+                if (_isRunningCheck())
+                {
+                    _dialogService.ShowMessage(
+                        L.T("Server is Running"),
+                        L.T("Stop the server before changing its resource pack."),
+                        DialogType.Warning);
+                    return;
+                }
+
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                {
+                    return;
+                }
+
+                string safeName = Path.GetFileName(filePath);
+                if (!safeName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    _dialogService.ShowMessage(
+                        L.T("Invalid Resource Pack"),
+                        L.F("The file '{0}' is not a valid .zip resource pack archive.", safeName),
+                        DialogType.Warning);
+                    return;
+                }
+
+                var modrinth = modrinthOverride ?? _serviceProvider.GetService<ModrinthService>();
+                LocalResourcePackLookupResult lookup = null!;
+
+                await _dialogService.ShowProgressDialogAsync(
+                    L.T("Importing Resource Pack"),
+                    L.F("Identifying {0}...", safeName),
+                    async (IProgress<ProgressDialogUpdate> progress) =>
+                    {
+                        progress.Report(new ProgressDialogUpdate
+                        {
+                            Percentage = 20.0,
+                            Message = L.F("Validating and hashing {0}...", safeName)
+                        });
+                        lookup = await _resourcePackService.InspectLocalArchiveAsync(filePath, modrinth, _mcVersion);
+                        progress.Report(new ProgressDialogUpdate
+                        {
+                            Percentage = 100.0,
+                            Message = L.T("Finalizing lookup...")
+                        });
+                    });
+
+                if (!lookup.LocalMetadata.IsArchiveValid)
+                {
+                    _dialogService.ShowMessage(
+                        L.T("Corrupt Resource Pack"),
+                        L.F("The file '{0}' appears to be corrupt or is not a valid .zip archive.", safeName),
+                        DialogType.Error);
+                    return;
+                }
+
+                if (!lookup.LocalMetadata.HasRootPackMcmeta)
+                {
+                    string body = lookup.LocalMetadata.HasNestedPackMcmeta
+                        ? L.F("'{0}' appears to wrap the pack inside a nested subfolder (pack.mcmeta is not at archive root).", safeName)
+                        : L.F("'{0}' does not contain a valid pack.mcmeta at its root.", safeName);
+                    var proceedMissing = await _dialogService.ShowDialogAsync(
+                        L.T("Missing pack.mcmeta"),
+                        $"{body}\n\n{L.T("Continue checking Modrinth anyway?")}",
+                        DialogType.Warning);
+                    if (proceedMissing != DialogResult.Yes)
+                    {
+                        return;
+                    }
+                }
+                else if (lookup.LocalMetadata.HasDataDirectory && !lookup.LocalMetadata.HasAssetsDirectory)
+                {
+                    _dialogService.ShowMessage(
+                        L.T("Wrong Pack Type"),
+                        L.F("'{0}' looks like a Data Pack (contains 'data/' without 'assets/'). Import Data Packs under World & Data Packs instead.", safeName),
+                        DialogType.Warning);
+                    return;
+                }
+
+                if (lookup.MatchedSelection == null)
+                {
+                    _dialogService.ShowMessage(
+                        L.T("Could Not Identify on Modrinth"),
+                        L.F("'{0}' was not found in the Modrinth database by SHA-1 hash.\n\nBecause Minecraft Java Edition requires a public HTTP/HTTPS download URL in server.properties, unindexed local .zip packs cannot be served from disk. Use 'Browse Resource Packs' (Modrinth / CurseForge) instead.", safeName),
+                        DialogType.Information);
+                    return;
+                }
+
+                if (HasResourcePack)
+                {
+                    var replaceRes = await _dialogService.ShowDialogAsync(
+                        L.T("Replace Resource Pack?"),
+                        L.F("The server already has resource pack '{0}' configured.\n\nReplace it with '{1}'?", ResourcePackTitle, lookup.MatchedSelection.DisplayName),
+                        DialogType.Warning);
+                    if (replaceRes != DialogResult.Yes)
+                    {
+                        return;
+                    }
+                }
+
+                await ApplyResourcePackSelectionAsync(lookup.MatchedSelection);
+                _dialogService.ShowMessage(
+                    L.T("Resource Pack Matched"),
+                    L.F("'{0}' matched on Modrinth and is now configured in server.properties.", lookup.MatchedSelection.DisplayName),
+                    DialogType.Information);
+            }
+            catch (Exception ex)
+            {
+                _dialogService.ShowMessage(L.T("Import Failed"), ex.Message, DialogType.Error);
+            }
+            finally
+            {
+                _localImportGate.Release();
+            }
         }
 
         // ---- World & Files sub-tabs (Java: World & Files vs Data Packs) ----
@@ -484,48 +704,372 @@ namespace PocketMC.Desktop.Features.Settings
 
             OnPropertyChanged(nameof(IsServerRunning));
             OnPropertyChanged(nameof(ShowServerRunningDataPackMessage));
+            OnPropertyChanged(nameof(CanToggleResourcePack));
+            OnPropertyChanged(nameof(ResourcePackToggleToolTip));
         }
 
-        private string _resourcePackText = "";
-        public string ResourcePackText { get => _resourcePackText; private set { if (SetProperty(ref _resourcePackText, value)) { OnPropertyChanged(nameof(HasResourcePack)); OnPropertyChanged(nameof(ResourcePackName)); } } }
-        public bool HasResourcePack => !string.IsNullOrEmpty(_resourcePackText);
-
-        /// <summary>The pack's file name (it carries the version), taken from the end of the URL.</summary>
-        public string ResourcePackName => Uri.TryCreate(_resourcePackText, UriKind.Absolute, out var uri)
-            ? Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath))
-            : _resourcePackText;
-        public bool HasDataPacks => DataPacks.Count > 0;
+        private ServerResourcePackService? _cachedResourcePackService;
+        private ServerResourcePackService _resourcePackService =>
+            _cachedResourcePackService ??= _serviceProvider.GetService<ServerResourcePackService>()
+                ?? new ServerResourcePackService(_serviceProvider.GetServices<IAddonProvider>());
 
         private DataPackInstallService _dataPacks => _serviceProvider.GetRequiredService<DataPackInstallService>();
-
         private string PropertiesPath => Path.Combine(_serverDir, "server.properties");
 
-        private void SetResourcePack(string url, string sha1)
+        private ServerResourcePackState? _resourcePackState;
+        private System.Windows.Media.ImageSource? _resourcePackIcon;
+        private bool _requireResourcePack;
+        private bool _isUpdatingResourcePack;
+        private AddonUpdateStatus _resourcePackUpdateStatus = AddonUpdateStatus.Unknown;
+
+        public string ResourcePackText => _resourcePackState?.DownloadUrl ?? "";
+        public string ActiveResourcePackUrl => _resourcePackState is { IsEnabled: true } ? _resourcePackState.DownloadUrl : "";
+        public bool HasResourcePack => _resourcePackState != null && !string.IsNullOrWhiteSpace(_resourcePackState.DownloadUrl);
+        public bool IsResourcePackEnabled => _resourcePackState?.IsEnabled == true;
+        public bool IsResourcePackDisabled => HasResourcePack && !IsResourcePackEnabled;
+        public bool CanToggleResourcePack => HasResourcePack && !_isRunningCheck();
+        public string ResourcePackToggleToolTip => CanToggleResourcePack
+            ? L.F("{0} this resource pack", IsResourcePackEnabled ? L.T("Disable") : L.T("Enable"))
+            : L.T("Stop the server before enabling or disabling the resource pack.");
+
+        /// <summary>The pack's file name (it carries the version), taken from the end of the URL.</summary>
+        public string ResourcePackName => !string.IsNullOrWhiteSpace(_resourcePackState?.FileName)
+            ? _resourcePackState!.FileName
+            : ExtractResourcePackFileName(ResourcePackText);
+
+        public string ResourcePackTitle => !string.IsNullOrWhiteSpace(_resourcePackState?.DisplayName)
+            ? _resourcePackState!.DisplayName
+            : Path.GetFileNameWithoutExtension(ResourcePackName);
+
+        public string? ResourcePackVersion => _resourcePackState?.VersionName;
+        public bool HasResourcePackVersion => !string.IsNullOrWhiteSpace(ResourcePackVersion);
+        public string? ResourcePackMcVersion => _resourcePackState?.MinecraftVersion;
+        public bool HasResourcePackMcVersion => !string.IsNullOrWhiteSpace(ResourcePackMcVersion);
+        public string ResourcePackSourceLabel => !string.IsNullOrWhiteSpace(_resourcePackState?.Provider)
+            ? _resourcePackState!.Provider!
+            : L.T("Custom URL");
+        public bool HasResourcePackIcon => _resourcePackIcon != null;
+
+        public System.Windows.Media.ImageSource? ResourcePackIcon
         {
-            var props = ServerPropertiesParser.Read(PropertiesPath);
-            props["resource-pack"] = url;
-            props["resource-pack-sha1"] = sha1;
-            ServerPropertiesParser.Write(PropertiesPath, props);
-            // The settings page keeps its own copy of these keys and rewrites the file on Save, so keep it in step.
-            _syncAdvancedProperty?.Invoke("resource-pack", url);
-            _syncAdvancedProperty?.Invoke("resource-pack-sha1", sha1);
-            LoadResourcePack();
+            get => _resourcePackIcon;
+            private set
+            {
+                if (SetProperty(ref _resourcePackIcon, value))
+                {
+                    OnPropertyChanged(nameof(HasResourcePackIcon));
+                }
+            }
+        }
+
+        public bool RequireResourcePack
+        {
+            get => _requireResourcePack;
+            set
+            {
+                if (SetProperty(ref _requireResourcePack, value))
+                {
+                    WriteRequireResourcePackProperty(value);
+                }
+            }
+        }
+
+        public bool IsUpdatingResourcePack
+        {
+            get => _isUpdatingResourcePack;
+            private set
+            {
+                if (SetProperty(ref _isUpdatingResourcePack, value))
+                {
+                    CommandManager.InvalidateRequerySuggested();
+                }
+            }
+        }
+
+        public bool HasDataPacks => DataPacks.Count > 0;
+
+        private static string ExtractResourcePackFileName(string url) =>
+            Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                ? Uri.UnescapeDataString(Path.GetFileName(uri.AbsolutePath))
+                : url;
+
+        private void WriteRequireResourcePackProperty(bool required)
+        {
+            try
+            {
+                var props = ServerPropertiesParser.Read(PropertiesPath);
+                string val = required ? "true" : "false";
+                props["require-resource-pack"] = val;
+                ServerPropertiesParser.Write(PropertiesPath, props);
+                _syncAdvancedProperty?.Invoke("require-resource-pack", val);
+            }
+            catch
+            {
+                // Ignore transient write failures while editing properties.
+            }
+        }
+
+        internal async Task ApplyResourcePackSelectionAsync(ResourcePackSelection selection)
+        {
+            var state = await _resourcePackService.ApplySelectionAsync(_serverDir, selection, enabled: true, _syncAdvancedProperty);
+            SetResourcePackState(state);
+            QueueResourcePackIconLoad(state.IconUrl);
+        }
+
+        private void SetResourcePackState(ServerResourcePackState? state)
+        {
+            _resourcePackState = state;
+            if (state == null || string.IsNullOrWhiteSpace(state.IconUrl))
+            {
+                ResourcePackIcon = null;
+            }
+            NotifyResourcePackPropertiesChanged();
+        }
+
+        private void NotifyResourcePackPropertiesChanged()
+        {
+            OnPropertyChanged(nameof(ResourcePackText));
+            OnPropertyChanged(nameof(ActiveResourcePackUrl));
+            OnPropertyChanged(nameof(HasResourcePack));
+            OnPropertyChanged(nameof(IsResourcePackEnabled));
+            OnPropertyChanged(nameof(IsResourcePackDisabled));
+            OnPropertyChanged(nameof(CanToggleResourcePack));
+            OnPropertyChanged(nameof(ResourcePackToggleToolTip));
+            OnPropertyChanged(nameof(ResourcePackName));
+            OnPropertyChanged(nameof(ResourcePackTitle));
+            OnPropertyChanged(nameof(ResourcePackVersion));
+            OnPropertyChanged(nameof(HasResourcePackVersion));
+            OnPropertyChanged(nameof(ResourcePackMcVersion));
+            OnPropertyChanged(nameof(HasResourcePackMcVersion));
+            OnPropertyChanged(nameof(ResourcePackSourceLabel));
+            CommandManager.InvalidateRequerySuggested();
+        }
+
+        private void QueueResourcePackIconLoad(string? iconUrl)
+        {
+            if (string.IsNullOrWhiteSpace(iconUrl))
+            {
+                ResourcePackIcon = null;
+                return;
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var remoteIcon = await AddonIconService.GetCachedRemoteIconAsync(iconUrl);
+                    if (remoteIcon != null)
+                    {
+                        await _dispatcher.InvokeAsync(() =>
+                        {
+                            if (string.Equals(_resourcePackState?.IconUrl, iconUrl, StringComparison.OrdinalIgnoreCase))
+                            {
+                                ResourcePackIcon = remoteIcon;
+                            }
+                        });
+                    }
+                }
+                catch
+                {
+                    // Ignore icon loading failures or shutdown cancellation.
+                }
+            });
         }
 
         public void LoadResourcePack()
         {
             var props = ServerPropertiesParser.Read(PropertiesPath);
-            ResourcePackText = props.GetValueOrDefault("resource-pack")?.Trim() ?? "";
+            bool required = props.TryGetValue("require-resource-pack", out var reqRaw) &&
+                            bool.TryParse(reqRaw?.Trim(), out bool parsedReq) && parsedReq;
+            if (_requireResourcePack != required)
+            {
+                _requireResourcePack = required;
+                OnPropertyChanged(nameof(RequireResourcePack));
+            }
+
+            var state = _resourcePackService.LoadState(_serverDir);
+            SetResourcePackState(state);
+            QueueResourcePackIconLoad(state?.IconUrl);
+
+            if (state != null && (!state.IsTracked || string.IsNullOrWhiteSpace(state.IconUrl) || string.IsNullOrWhiteSpace(state.VersionName)))
+            {
+                _ = EnrichResourcePackInBackgroundAsync();
+            }
         }
 
-        private void ClearResourcePack()
+        private async Task EnrichResourcePackInBackgroundAsync()
         {
             try
             {
-                if (_isRunningCheck()) throw new InvalidOperationException(L.T("Stop the server before changing its resource pack."));
-                SetResourcePack("", "");
+                var (enriched, updated) = await _resourcePackService.EnrichIfNeededAsync(_serverDir);
+                if (enriched && updated != null)
+                {
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        SetResourcePackState(updated);
+                        QueueResourcePackIconLoad(updated.IconUrl);
+                    });
+                }
             }
-            catch (Exception ex) { _dialogService.ShowMessage(L.T("Error"), ex.Message, DialogType.Error); }
+            catch
+            {
+                // Best-effort offline/rate-limit safe enrichment.
+            }
+        }
+
+        internal async Task ToggleResourcePackAsync()
+        {
+            if (_resourcePackState == null) return;
+            try
+            {
+                if (_isRunningCheck())
+                    throw new InvalidOperationException(L.T("Stop the server before enabling or disabling the resource pack."));
+
+                bool targetEnabled = !_resourcePackState.IsEnabled;
+                var updated = await _resourcePackService.SetEnabledAsync(_serverDir, targetEnabled, _syncAdvancedProperty);
+                SetResourcePackState(updated);
+            }
+            catch (Exception ex)
+            {
+                OnPropertyChanged(nameof(IsResourcePackEnabled));
+                OnPropertyChanged(nameof(IsResourcePackDisabled));
+                _dialogService.ShowMessage(L.T("Error"), ex.Message, DialogType.Error);
+            }
+        }
+
+        internal async Task DeleteResourcePackAsync()
+        {
+            if (_resourcePackState == null) return;
+            if (await _dialogService.ShowDialogAsync(
+                    L.T("Confirm Delete"),
+                    L.F("Remove server resource pack '{0}'?\n\nPlayers will no longer receive this resource pack when joining.", ResourcePackTitle),
+                    DialogType.Warning) != DialogResult.Yes)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_isRunningCheck())
+                    throw new InvalidOperationException(L.T("Stop the server before changing its resource pack."));
+
+                await _resourcePackService.RemoveAsync(_serverDir, _syncAdvancedProperty);
+                SetResourcePackState(null);
+            }
+            catch (Exception ex)
+            {
+                _dialogService.ShowMessage(L.T("Error"), ex.Message, DialogType.Error);
+            }
+        }
+
+        internal async Task CheckResourcePackUpdateAsync()
+        {
+            if (_resourcePackState == null || IsUpdatingResourcePack || !IsResourcePackEnabled) return;
+            IsUpdatingResourcePack = true;
+
+            try
+            {
+                AddonUpdateCheckResultModel result = null!;
+                var checkRow = new AddonUpdateCheckRowViewModel
+                {
+                    DisplayName = ResourcePackTitle,
+                    OriginalVM = _resourcePackState,
+                    CheckAction = async () =>
+                    {
+                        result = await _resourcePackService.CheckUpdateDetailedAsync(_serverDir, _mcVersion);
+                        _resourcePackUpdateStatus = result.Status;
+                        return result.Status == AddonUpdateStatus.UpdateAvailable;
+                    }
+                };
+
+                var checkOutcome = await RunUpdateCheckDialogAsync(new[] { checkRow });
+                if (!checkOutcome.ProceedToUpdate)
+                {
+                    if (!checkOutcome.UpdatesFound && !checkOutcome.IsCancelled)
+                    {
+                        if (result?.Status == AddonUpdateStatus.UnknownSource)
+                        {
+                            _dialogService.ShowMessage(
+                                L.T("Update Check Unavailable"),
+                                result.Message ?? L.T("This resource pack was configured from a custom URL and cannot be checked on a marketplace."),
+                                DialogType.Information);
+                        }
+                        else if (result?.Status == AddonUpdateStatus.ProviderError)
+                        {
+                            _dialogService.ShowMessage(
+                                L.T("Update Check Failed"),
+                                result.Message ?? L.T("The provider could not be reached for this update check."),
+                                DialogType.Error);
+                        }
+                        else
+                        {
+                            _dialogService.ShowMessage(
+                                L.T("Up to Date"),
+                                L.F("{0} is already up to date.", ResourcePackTitle),
+                                DialogType.Information);
+                        }
+                    }
+                    return;
+                }
+
+                if (result?.Status == AddonUpdateStatus.UpdateAvailable && result.UpdateInfo != null)
+                {
+                    string latestVersion = result.UpdateInfo.LatestVersionName ?? result.UpdateInfo.LatestVersionId ?? "new version";
+                    string installedVersion = !string.IsNullOrWhiteSpace(ResourcePackVersion)
+                        ? ResourcePackVersion!
+                        : (_resourcePackState.VersionId ?? "unknown");
+                    string message = SettingsAddonsVM.BuildUpdateConfirmationMessage(
+                        ResourcePackTitle,
+                        installedVersion,
+                        latestVersion,
+                        result.UpdateInfo.Warnings?.ToList() ?? new List<string>());
+
+                    var dialogResult = await _dialogService.ShowDialogAsync(L.T("Update Available"), message, DialogType.Question);
+                    if (dialogResult == DialogResult.Yes)
+                    {
+                        if (_isRunningCheck())
+                        {
+                            _dialogService.ShowMessage(L.T("Server is Running"), L.T("Stop the server before updating the resource pack."), DialogType.Warning);
+                            return;
+                        }
+
+                        var updatedState = await _resourcePackService.ApplyUpdateAsync(
+                            _serverDir,
+                            new AddonUpdateCheckResult
+                            {
+                                IsUpdateAvailable = true,
+                                LatestVersionId = result.UpdateInfo.LatestVersionId,
+                                LatestVersionName = result.UpdateInfo.LatestVersionName,
+                                LatestFileName = result.UpdateInfo.LatestFileName,
+                                LatestDownloadUrl = result.UpdateInfo.LatestDownloadUrl,
+                                ProjectTitle = result.UpdateInfo.ProjectTitle,
+                                Hash = result.UpdateInfo.Hash,
+                                HashType = result.UpdateInfo.HashType,
+                                ReleaseType = result.UpdateInfo.ReleaseType,
+                                Warnings = result.UpdateInfo.Warnings?.ToList() ?? new List<string>()
+                            },
+                            _mcVersion,
+                            _syncAdvancedProperty);
+
+                        SetResourcePackState(updatedState);
+                        QueueResourcePackIconLoad(updatedState.IconUrl);
+                        _resourcePackUpdateStatus = AddonUpdateStatus.UpToDate;
+                        _dialogService.ShowMessage(
+                            L.T("Update Installed"),
+                            L.F("'{0}' has been updated to {1}.", ResourcePackTitle, latestVersion),
+                            DialogType.Information);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _resourcePackUpdateStatus = AddonUpdateStatus.ProviderError;
+                _dialogService.ShowMessage(L.T("Update Check Failed"), ex.Message, DialogType.Error);
+            }
+            finally
+            {
+                IsUpdatingResourcePack = false;
+            }
         }
 
         public async Task LoadDataPacksAsync()
@@ -624,6 +1168,7 @@ namespace PocketMC.Desktop.Features.Settings
                             }
                         }
                         ApplyDataPackFilter();
+                        DispatchToUI(CommandManager.InvalidateRequerySuggested);
                     }
                 }
                 catch (OperationCanceledException)
@@ -636,18 +1181,7 @@ namespace PocketMC.Desktop.Features.Settings
                 }
             }
 
-            // Update checks hit the network, so they run after the list is shown.
-            foreach (var item in _allDataPacks.ToList())
-            {
-                if (ct.IsCancellationRequested || generation != Volatile.Read(ref _loadDataPacksGeneration))
-                {
-                    return;
-                }
-
-                try { item.Update = await _dataPacks.CheckUpdateAsync(_serverDir, item.Name, _mcVersion, ct); }
-                catch (OperationCanceledException) { return; }
-                catch { /* offline or provider error: leave the pack without an update badge */ }
-            }
+            DispatchToUI(CommandManager.InvalidateRequerySuggested);
         }
 
         private void ApplyMetadataToItem(
@@ -656,6 +1190,8 @@ namespace PocketMC.Desktop.Features.Settings
             DataPackLocalMetadata localMeta,
             bool serverRunning)
         {
+            item.ManifestEntry = manifestEntry;
+
             string fallbackTitle = item.Entry.IsFolder
                 ? item.Entry.Name
                 : Path.GetFileNameWithoutExtension(item.Entry.Name);
@@ -713,34 +1249,409 @@ namespace PocketMC.Desktop.Features.Settings
 
         private void WireDataPackItemCommands(DataPackItemViewModel item, string worldDir)
         {
-            var entry = item.Entry;
             item.ToggleCommand = new RelayCommand(async _ =>
-                await RunPackActionAsync(() => { DataPackLibrary.SetEnabled(worldDir, entry.Name, !entry.IsEnabled); return Task.CompletedTask; }));
+                await ToggleDataPackAsync(item, worldDir));
 
             item.RemoveCommand = new RelayCommand(async _ =>
             {
                 if (await _dialogService.ShowDialogAsync(L.T("Confirm"), L.F("Remove data pack '{0}'?", item.DisplayName), DialogType.Warning) == DialogResult.Yes)
-                    await RunPackActionAsync(() => _dataPacks.RemoveAsync(_serverDir, worldDir, entry.Name));
+                    await RunPackActionAsync(() => _dataPacks.RemoveAsync(_serverDir, worldDir, item.Entry.Name));
             });
 
-            item.OpenFolderCommand = new RelayCommand(_ => OpenDataPackFolder(entry, worldDir));
+            item.OpenFolderCommand = new RelayCommand(_ => OpenDataPackFolder(item.Entry, worldDir));
 
-            item.UpdateCommand = new RelayCommand(async _ =>
+            item.CheckUpdateCommand = new RelayCommand(
+                async _ => await CheckSingleDataPackUpdateAsync(item, worldDir),
+                _ => !_isUpdatingAllDataPacks && item is { IsUpdating: false, IsDisabled: false });
+        }
+
+        internal async Task CheckSingleDataPackUpdateAsync(DataPackItemViewModel? item, string? worldDirOverride = null)
+        {
+            if (item == null || item.IsUpdating || item.IsDisabled) return;
+            string worldDir = worldDirOverride ?? ResolveWorldDir();
+            item.IsUpdating = true;
+
+            try
             {
-                if (item.Update == null) return;
-                item.IsUpdating = true;
-                try
+                AddonUpdateCheckResultModel result = null!;
+                var checkRow = new AddonUpdateCheckRowViewModel
                 {
-                    if (_isRunningCheck()) throw new InvalidOperationException(L.T("Stop the server before updating data packs."));
-                    await _dialogService.ShowProgressDialogAsync(L.T("Updating Data Pack"), item.DisplayName,
-                        async (IProgress<ProgressDialogUpdate> progress) =>
-                            await _dataPacks.UpdateAsync(_serverDir, worldDir, entry.Name, item.Update, _mcVersion,
-                                new Progress<DownloadProgress>(p => progress.Report(new ProgressDialogUpdate { Percentage = p.Percentage, Message = item.DisplayName }))));
-                    await LoadDataPacksAsync();
+                    DisplayName = item.DisplayName,
+                    OriginalVM = item,
+                    CheckAction = async () =>
+                    {
+                        result = await CheckDataPackWithEnrichmentFallbackAsync(item, worldDir);
+                        item.UpdateStatus = result.Status;
+                        item.UpdateInfo = result.UpdateInfo;
+                        return result.Status == AddonUpdateStatus.UpdateAvailable;
+                    }
+                };
+
+                var checkOutcome = await RunUpdateCheckDialogAsync(new[] { checkRow });
+                if (!checkOutcome.ProceedToUpdate)
+                {
+                    if (!checkOutcome.UpdatesFound && !checkOutcome.IsCancelled)
+                    {
+                        if (result?.Status == AddonUpdateStatus.UnknownSource)
+                        {
+                            _dialogService.ShowMessage(
+                                L.T("Update Check Unavailable"),
+                                result.Message ?? L.T("This data pack was not installed from a known marketplace."),
+                                DialogType.Information);
+                        }
+                        else if (result?.Status == AddonUpdateStatus.ProviderError)
+                        {
+                            _dialogService.ShowMessage(
+                                L.T("Update Check Failed"),
+                                result.Message ?? L.T("The provider could not be reached for this update check."),
+                                DialogType.Error);
+                        }
+                        else
+                        {
+                            _dialogService.ShowMessage(
+                                L.T("Up to Date"),
+                                L.F("{0} is already up to date.", item.DisplayName),
+                                DialogType.Information);
+                        }
+                    }
+
+                    return;
                 }
-                catch (Exception ex) { _dialogService.ShowMessage(L.T("Update Failed"), ex.Message, DialogType.Error); }
-                finally { item.IsUpdating = false; }
-            });
+
+                if (result?.Status == AddonUpdateStatus.UpdateAvailable && result.UpdateInfo != null)
+                {
+                    string latestVersion = result.UpdateInfo.LatestVersionName ?? result.UpdateInfo.LatestVersionId ?? "new version";
+                    string installedVersion = !string.IsNullOrWhiteSpace(item.Version)
+                        ? item.Version!
+                        : (item.ManifestEntry?.VersionId ?? "unknown");
+                    string message = SettingsAddonsVM.BuildUpdateConfirmationMessage(
+                        item.DisplayName,
+                        installedVersion,
+                        latestVersion,
+                        result.UpdateInfo.Warnings?.ToList() ?? new List<string>());
+
+                    var dialogResult = await _dialogService.ShowDialogAsync(L.T("Update Available"), message, DialogType.Question);
+                    if (dialogResult == DialogResult.Yes)
+                    {
+                        if (_isRunningCheck())
+                        {
+                            _dialogService.ShowMessage(L.T("Server is Running"), L.T("Stop the server before updating data packs."), DialogType.Warning);
+                            return;
+                        }
+
+                        try
+                        {
+                            await _dialogService.ShowProgressDialogAsync(
+                                L.T("Updating Data Pack"),
+                                item.DisplayName,
+                                async (IProgress<ProgressDialogUpdate> progress) =>
+                                {
+                                    await ApplyDataPackUpdateAsync(item, worldDir, result.UpdateInfo,
+                                        new Progress<DownloadProgress>(p => progress.Report(new ProgressDialogUpdate
+                                        {
+                                            Percentage = p.Percentage,
+                                            Message = item.DisplayName
+                                        })));
+                                });
+
+                            _dialogService.ShowMessage(
+                                L.T("Update Installed"),
+                                L.F("'{0}' has been updated to {1}.", item.DisplayName, latestVersion),
+                                DialogType.Information);
+                            await LoadDataPacksAsync();
+                        }
+                        catch (Exception installEx)
+                        {
+                            item.UpdateStatus = AddonUpdateStatus.ProviderError;
+                            _dialogService.ShowMessage(
+                                L.T("Update Failed"),
+                                L.F("Could not install update for '{0}': {1}", item.DisplayName, installEx.Message),
+                                DialogType.Error);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                item.UpdateStatus = AddonUpdateStatus.ProviderError;
+                _dialogService.ShowMessage(L.T("Update Check Failed"), ex.Message, DialogType.Error);
+            }
+            finally
+            {
+                item.IsUpdating = false;
+                DispatchToUI(CommandManager.InvalidateRequerySuggested);
+            }
+        }
+
+        public async Task UpdateAllDataPacksAsync(bool suppressEmptyMessage = false)
+        {
+            if (IsUpdatingAllDataPacks) return;
+            IsUpdatingAllDataPacks = true;
+            string worldDir = ResolveWorldDir();
+
+            try
+            {
+                var trackedItems = _allDataPacks
+                    .Where(d => d.IsTracked && !d.IsDisabled)
+                    .ToList();
+
+                if (trackedItems.Count == 0)
+                {
+                    if (!suppressEmptyMessage)
+                    {
+                        _dialogService.ShowMessage(
+                            L.T("No Tracked Data Packs"),
+                            L.T("No data packs were installed from a marketplace. Update checking is only available for marketplace-installed items."),
+                            DialogType.Information);
+                    }
+                    return;
+                }
+
+                var checkRows = trackedItems.Select(pack => new AddonUpdateCheckRowViewModel
+                {
+                    DisplayName = pack.DisplayName,
+                    OriginalVM = pack,
+                    CheckAction = async () =>
+                    {
+                        var result = await _dataPacks.CheckUpdateDetailedAsync(_serverDir, pack.Entry.Name, _mcVersion);
+                        pack.UpdateStatus = result.Status;
+                        pack.UpdateInfo = result.UpdateInfo;
+                        return result.Status == AddonUpdateStatus.UpdateAvailable;
+                    }
+                }).ToList();
+
+                var checkOutcome = await RunUpdateCheckDialogAsync(checkRows);
+
+                if (checkOutcome.ProceedToUpdate)
+                {
+                    var updatableItems = trackedItems
+                        .Where(d => d.UpdateStatus == AddonUpdateStatus.UpdateAvailable &&
+                                    d.UpdateInfo != null &&
+                                    d.ManifestEntry != null)
+                        .ToList();
+
+                    if (updatableItems.Count > 0)
+                    {
+                        if (_isRunningCheck())
+                        {
+                            _dialogService.ShowMessage(L.T("Server is Running"), L.T("Stop the server before updating data packs."), DialogType.Warning);
+                            return;
+                        }
+
+                        var updateRows = updatableItems.Select(pack => new AddonUpdateRowViewModel
+                        {
+                            DisplayName = pack.DisplayName,
+                            InstalledVersion = !string.IsNullOrWhiteSpace(pack.Version)
+                                ? pack.Version!
+                                : (pack.ManifestEntry?.VersionId ?? "unknown"),
+                            LatestVersion = pack.UpdateInfo!.LatestVersionName ?? pack.UpdateInfo.LatestVersionId ?? "new version",
+                            UpdateInfo = pack.UpdateInfo!,
+                            OldFileName = pack.FileName,
+                            Provider = pack.ManifestEntry!.Provider,
+                            ProjectId = pack.ManifestEntry.ProjectId,
+                            OriginalVM = pack
+                        }).ToList();
+
+                        bool anyInstalled = await RunBatchUpdateDialogAsync(
+                            updateRows,
+                            async (row, progress, ct) =>
+                            {
+                                if (row.OriginalVM is DataPackItemViewModel pack)
+                                {
+                                    pack.IsUpdating = true;
+                                    try
+                                    {
+                                        await ApplyDataPackUpdateAsync(pack, worldDir, row.UpdateInfo, progress, ct);
+                                    }
+                                    finally
+                                    {
+                                        pack.IsUpdating = false;
+                                    }
+                                }
+                            });
+
+                        if (anyInstalled)
+                        {
+                            await LoadDataPacksAsync();
+                        }
+                    }
+                }
+                else if (!checkOutcome.UpdatesFound && !checkOutcome.IsCancelled && !suppressEmptyMessage)
+                {
+                    _dialogService.ShowMessage(
+                        L.T("Up to Date"),
+                        L.T("All checked data packs are already up to date."),
+                        DialogType.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                _dialogService.ShowMessage(L.T("Update Checks Failed"), ex.Message, DialogType.Error);
+            }
+            finally
+            {
+                IsUpdatingAllDataPacks = false;
+            }
+        }
+
+        private async Task<AddonUpdateCheckResultModel> CheckDataPackWithEnrichmentFallbackAsync(DataPackItemViewModel item, string worldDir)
+        {
+            var result = await _dataPacks.CheckUpdateDetailedAsync(_serverDir, item.Entry.Name, _mcVersion);
+            if (result.Status == AddonUpdateStatus.UnknownSource && !item.Entry.IsFolder && File.Exists(item.Entry.Path))
+            {
+                var modrinth = _serviceProvider.GetService<ModrinthService>();
+                if (modrinth != null && await _dataPacks.SyncAndEnrichManifestAsync(_serverDir, worldDir, modrinth))
+                {
+                    var refreshed = _dataPacks.GetTrackedMetadata(_serverDir);
+                    if (refreshed.TryGetValue(item.Entry.Name, out var enrichedEntry))
+                    {
+                        var localMeta = DataPackMetadataReader.Read(item.Entry.Path, item.Entry.IsFolder);
+                        DispatchToUI(() => ApplyMetadataToItem(item, enrichedEntry, localMeta, _isRunningCheck()));
+                        result = await _dataPacks.CheckUpdateDetailedAsync(_serverDir, item.Entry.Name, _mcVersion);
+                    }
+                }
+            }
+            return result;
+        }
+
+        private async Task ApplyDataPackUpdateAsync(
+            DataPackItemViewModel item,
+            string worldDir,
+            AddonUpdateInfo updateInfo,
+            IProgress<DownloadProgress>? progress = null,
+            CancellationToken ct = default)
+        {
+            var checkResult = new AddonUpdateCheckResult
+            {
+                IsUpdateAvailable = true,
+                LatestVersionId = updateInfo.LatestVersionId,
+                LatestVersionName = updateInfo.LatestVersionName,
+                LatestFileName = updateInfo.LatestFileName,
+                LatestDownloadUrl = updateInfo.LatestDownloadUrl,
+                ProjectTitle = updateInfo.ProjectTitle,
+                Hash = updateInfo.Hash,
+                HashType = updateInfo.HashType,
+                ReleaseType = updateInfo.ReleaseType,
+                Warnings = updateInfo.Warnings?.ToList() ?? new List<string>()
+            };
+
+            await _dataPacks.UpdateFromCheckResultAsync(
+                _serverDir,
+                worldDir,
+                item.Entry.Name,
+                checkResult,
+                _mcVersion,
+                progress,
+                ct);
+            item.UpdateStatus = AddonUpdateStatus.UpToDate;
+        }
+
+        private async Task<UpdateCheckDialogOutcome> RunUpdateCheckDialogAsync(IReadOnlyList<AddonUpdateCheckRowViewModel> rows)
+        {
+            if (CustomUpdateCheckDialogRunner != null)
+            {
+                return await CustomUpdateCheckDialogRunner(rows);
+            }
+
+            if (System.Windows.Application.Current is App)
+            {
+                var outcome = new UpdateCheckDialogOutcome(false, false, false);
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    var dialog = new Infrastructure.AddonUpdateCheckDialogWindow();
+                    dialog.SetItems(rows);
+                    try
+                    {
+                        var mainWindow = System.Windows.Application.Current?.MainWindow;
+                        if (mainWindow != null && mainWindow.IsLoaded && mainWindow.IsVisible)
+                        {
+                            dialog.Owner = mainWindow;
+                        }
+                    }
+                    catch { }
+                    dialog.ShowDialog();
+                    outcome = new UpdateCheckDialogOutcome(dialog.ProceedToUpdate, dialog.UpdatesFound, dialog.IsCancelled);
+                });
+                return outcome;
+            }
+
+            bool updatesFound = false;
+            foreach (var row in rows)
+            {
+                if (await row.CheckAction())
+                {
+                    updatesFound = true;
+                }
+            }
+            return new UpdateCheckDialogOutcome(updatesFound, updatesFound, IsCancelled: false);
+        }
+
+        private async Task<bool> RunBatchUpdateDialogAsync(
+            IReadOnlyList<AddonUpdateRowViewModel> rows,
+            Func<AddonUpdateRowViewModel, IProgress<DownloadProgress>, CancellationToken, Task> installAction)
+        {
+            if (CustomBatchUpdateDialogRunner != null)
+            {
+                return await CustomBatchUpdateDialogRunner(rows, installAction);
+            }
+
+            if (System.Windows.Application.Current is App)
+            {
+                bool anyInstalled = false;
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    var dialog = new Infrastructure.AddonUpdateDialogWindow();
+                    dialog.SetItems(rows);
+                    dialog.InstallAction = installAction;
+                    try
+                    {
+                        var mainWindow = System.Windows.Application.Current?.MainWindow;
+                        if (mainWindow != null && mainWindow.IsLoaded && mainWindow.IsVisible)
+                        {
+                            dialog.Owner = mainWindow;
+                        }
+                    }
+                    catch { }
+                    dialog.ShowDialog();
+                    anyInstalled = dialog.AnyInstalled;
+                });
+                return anyInstalled;
+            }
+
+            bool installedAny = false;
+            foreach (var row in rows.Where(r => r.IsSelected))
+            {
+                await installAction(row, new Progress<DownloadProgress>(), CancellationToken.None);
+                installedAny = true;
+            }
+            return installedAny;
+        }
+
+        private Task ToggleDataPackAsync(DataPackItemViewModel item, string worldDir)
+        {
+            try
+            {
+                if (_isRunningCheck())
+                    throw new InvalidOperationException(L.T("Stop the server before enabling or disabling data packs."));
+
+                DataPackEntry current = item.Entry;
+                bool targetEnabled = !current.IsEnabled;
+                DataPackLibrary.SetEnabled(worldDir, current.Name, targetEnabled);
+
+                string targetPath = Path.Combine(
+                    worldDir,
+                    targetEnabled ? DataPackLibrary.ActiveFolder : DataPackLibrary.DisabledFolder,
+                    current.Name);
+                item.ApplyEntry(current with { IsEnabled = targetEnabled, Path = targetPath });
+            }
+            catch (Exception ex)
+            {
+                // Re-sync the ToggleSwitch's OneWay binding when toggle is rejected so it snaps back cleanly.
+                item.NotifyToggleBinding();
+                _dialogService.ShowMessage(L.T("Error"), ex.Message, DialogType.Error);
+            }
+
+            return Task.CompletedTask;
         }
 
         private static void OpenDataPackFolder(DataPackEntry entry, string worldDir)
@@ -930,7 +1841,7 @@ namespace PocketMC.Desktop.Features.Settings
                                 worldDir,
                                 file,
                                 _mcVersion,
-                                ResourcePackText,
+                                ActiveResourcePackUrl,
                                 _metadata.Compatibility,
                                 modrinth);
 

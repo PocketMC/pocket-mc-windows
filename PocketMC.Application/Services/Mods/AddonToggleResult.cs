@@ -19,12 +19,13 @@ public sealed class AddonToggleResult
     public string? Message { get; init; }
     public AddonInventoryItem? UpdatedItem { get; init; }
 
-    public static AddonToggleResult Ok(string message)
+    public static AddonToggleResult Ok(string message, AddonInventoryItem? updatedItem = null)
     {
         return new AddonToggleResult
         {
             Success = true,
-            Message = message
+            Message = message,
+            UpdatedItem = updatedItem
         };
     }
 

@@ -47,6 +47,9 @@ namespace PocketMC.Desktop.Features.Marketplace
         /// <summary>Raised for resource packs: (download url, sha1 or null). Servers fetch the pack themselves.</summary>
         public event Action<string, string?>? OnResourcePackSelected;
 
+        /// <summary>Raised with full marketplace metadata when a resource pack is chosen.</summary>
+        public event Action<ResourcePackSelection>? OnResourcePackMetadataSelected;
+
         /// <summary>Raised for data packs: (provider name, project id). The caller downloads and tracks the pack.</summary>
         public event Action<string, string>? OnDataPackSelected;
 
@@ -432,6 +435,30 @@ namespace PocketMC.Desktop.Features.Marketplace
                 if (_kind == MarketplacePackKind.ResourcePack)
                 {
                     file.Hashes.TryGetValue("sha1", out string? sha1);
+                    ModrinthHit? selectedHit = btn.DataContext as ModrinthHit;
+                    string providerName = UseModrinth ? "Modrinth" : "CurseForge";
+                    string projectId = !string.IsNullOrWhiteSpace(selectedHit?.ProjectId)
+                        ? selectedHit!.ProjectId
+                        : (!string.IsNullOrWhiteSpace(version.ProjectId) ? version.ProjectId : slug);
+                    string displayName = !string.IsNullOrWhiteSpace(selectedHit?.Title)
+                        ? selectedHit!.Title
+                        : Path.GetFileNameWithoutExtension(file.FileName);
+                    string? versionName = !string.IsNullOrWhiteSpace(version.VersionNumber)
+                        ? version.VersionNumber
+                        : (!string.IsNullOrWhiteSpace(version.Name) ? version.Name : null);
+
+                    OnResourcePackMetadataSelected?.Invoke(new ResourcePackSelection(
+                        DownloadUrl: file.Url,
+                        Sha1Hash: sha1 ?? "",
+                        FileName: file.FileName,
+                        DisplayName: string.IsNullOrWhiteSpace(displayName) ? file.FileName : displayName,
+                        Provider: providerName,
+                        ProjectId: projectId,
+                        VersionId: version.Id,
+                        VersionName: versionName,
+                        MinecraftVersion: string.IsNullOrWhiteSpace(mc) ? null : mc,
+                        IconUrl: selectedHit?.IconUrl));
+
                     OnResourcePackSelected?.Invoke(file.Url, sha1);
                     _navigationService.NavigateBack();
                     return;

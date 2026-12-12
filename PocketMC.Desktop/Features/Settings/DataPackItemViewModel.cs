@@ -2,15 +2,18 @@ using System.IO;
 using System.Windows.Input;
 using System.Windows.Media;
 using PocketMC.Application.Services.Instances;
+using PocketMC.Application.Services.Mods;
 using PocketMC.Desktop.Core.Mvvm;
 using PocketMC.Desktop.Localization;
 using PocketMC.Domain.Models;
+using PocketMC.Infrastructure.Marketplace;
 
 namespace PocketMC.Desktop.Features.Settings
 {
     public class DataPackItemViewModel : ViewModelBase
     {
-        private MarketplaceVersion? _update;
+        private AddonManifestEntry? _manifestEntry;
+        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
         private string _displayName;
         private string? _version;
         private string? _minecraftVersion;
@@ -28,9 +31,27 @@ namespace PocketMC.Desktop.Features.Settings
             _displayName = entry.IsFolder ? entry.Name : Path.GetFileNameWithoutExtension(entry.Name);
         }
 
-        public DataPackEntry Entry { get; }
+        public DataPackEntry Entry { get; private set; }
         public string Name => Entry.Name;
         public string FileName => Entry.Name;
+
+        internal void ApplyEntry(DataPackEntry entry)
+        {
+            Entry = entry;
+            OnPropertyChanged(nameof(Entry));
+            OnPropertyChanged(nameof(IsEnabled));
+            OnPropertyChanged(nameof(IsDisabled));
+            OnPropertyChanged(nameof(ToggleText));
+            OnPropertyChanged(nameof(ToggleActionLabel));
+            OnPropertyChanged(nameof(StatusText));
+            OnPropertyChanged(nameof(ToggleToolTip));
+        }
+
+        internal void NotifyToggleBinding()
+        {
+            OnPropertyChanged(nameof(IsEnabled));
+            OnPropertyChanged(nameof(IsDisabled));
+        }
 
         public string DisplayName
         {
@@ -154,16 +175,31 @@ namespace PocketMC.Desktop.Features.Settings
             ? $"{_incompatibleBadgeLabel}: {_incompatibilityReason}"
             : (_incompatibilityReason ?? _incompatibleBadgeLabel ?? L.T("Incompatible data pack"));
 
-        public MarketplaceVersion? Update
+        public AddonManifestEntry? ManifestEntry
         {
-            get => _update;
-            set { if (SetProperty(ref _update, value)) OnPropertyChanged(nameof(HasUpdate)); }
+            get => _manifestEntry;
+            set
+            {
+                if (SetProperty(ref _manifestEntry, value))
+                {
+                    OnPropertyChanged(nameof(IsTracked));
+                }
+            }
         }
-        public bool HasUpdate => _update != null;
+
+        public bool IsTracked => _manifestEntry != null;
+
+        public AddonUpdateStatus UpdateStatus
+        {
+            get => _updateStatus;
+            set => SetProperty(ref _updateStatus, value);
+        }
+
+        public AddonUpdateInfo? UpdateInfo { get; set; }
 
         public ICommand? ToggleCommand { get; set; }
         public ICommand? RemoveCommand { get; set; }
-        public ICommand? UpdateCommand { get; set; }
+        public ICommand? CheckUpdateCommand { get; set; }
         public ICommand? OpenFolderCommand { get; set; }
     }
 }

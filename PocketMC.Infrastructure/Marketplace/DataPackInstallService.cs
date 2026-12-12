@@ -1,4 +1,5 @@
 using PocketMC.Application.Services.Instances;
+using PocketMC.Application.Services.Mods;
 using PocketMC.Domain.Models;
 using PocketMC.Domain.Security;
 using PocketMC.Domain.Storage;
@@ -405,6 +406,161 @@ public sealed class DataPackInstallService
         ct.ThrowIfCancellationRequested();
         var latest = await provider.GetLatestVersionAsync(entry.ProjectId, Normalize(mcVersion), Loaders(entry.Provider));
         return latest != null && latest.Id != entry.VersionId ? latest : null;
+    }
+
+    /// <summary>
+    /// Performs a detailed update check for an installed data pack against Modrinth or CurseForge,
+    /// mirroring <see cref="PocketMC.Infrastructure.Mods.AddonUpdateCheckService"/> with compatibility fallback warnings.
+    /// </summary>
+    public async Task<AddonUpdateCheckResultModel> CheckUpdateDetailedAsync(
+        string serverDir,
+        string fileName,
+        string mcVersion,
+        CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var entry = (await _manifest.LoadManifestAsync(serverDir)).Entries
+            .FirstOrDefault(e => e.FileName.Equals(fileName, StringComparison.OrdinalIgnoreCase));
+
+        if (entry == null ||
+            string.IsNullOrWhiteSpace(entry.Provider) ||
+            entry.Provider.Equals("Manual", StringComparison.OrdinalIgnoreCase) ||
+            entry.Provider.Equals("Unknown", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AddonUpdateCheckResultModel
+            {
+                Status = AddonUpdateStatus.UnknownSource,
+                Message = "This data pack was not installed from a known marketplace."
+            };
+        }
+
+        var provider = Provider(entry.Provider);
+        if (provider == null)
+        {
+            return new AddonUpdateCheckResultModel
+            {
+                Status = AddonUpdateStatus.UnsupportedProvider,
+                Message = $"Update checks are not supported for provider '{entry.Provider}'."
+            };
+        }
+
+        try
+        {
+            string normalizedMc = Normalize(mcVersion);
+            var loaders = Loaders(entry.Provider);
+            var latest = await provider.GetLatestVersionAsync(entry.ProjectId, normalizedMc, loaders);
+            var warnings = latest?.Warnings?.ToList() ?? new List<string>();
+
+            if (latest == null && !string.IsNullOrWhiteSpace(normalizedMc))
+            {
+                latest = await provider.GetLatestVersionAsync(entry.ProjectId, "", loaders);
+                if (latest != null)
+                {
+                    warnings = latest.Warnings?.ToList() ?? new List<string>();
+                    const string versionWarning = "May not officially support current server version";
+                    if (!warnings.Contains(versionWarning, StringComparer.OrdinalIgnoreCase))
+                    {
+                        warnings.Add(versionWarning);
+                    }
+                }
+            }
+
+            ct.ThrowIfCancellationRequested();
+
+            if (latest == null)
+            {
+                return new AddonUpdateCheckResultModel
+                {
+                    Status = AddonUpdateStatus.ProviderError,
+                    Message = "Could not retrieve version information from the provider."
+                };
+            }
+
+            string releaseType = string.IsNullOrWhiteSpace(latest.ReleaseType) ? "release" : latest.ReleaseType;
+            if (!releaseType.Equals("release", StringComparison.OrdinalIgnoreCase))
+            {
+                string releaseWarning = $"This update is marked as a '{releaseType}' build.";
+                if (!warnings.Contains(releaseWarning, StringComparer.OrdinalIgnoreCase))
+                {
+                    warnings.Add(releaseWarning);
+                }
+            }
+
+            bool isUpdateAvailable = !string.Equals(latest.Id, entry.VersionId, StringComparison.OrdinalIgnoreCase);
+            string latestVersionLabel = !string.IsNullOrWhiteSpace(latest.VersionNumber)
+                ? latest.VersionNumber!
+                : (!string.IsNullOrWhiteSpace(latest.Name) ? latest.Name : latest.Id);
+
+            var info = new AddonUpdateInfo
+            {
+                LatestVersionId = latest.Id,
+                LatestVersionName = latestVersionLabel,
+                LatestFileName = latest.FileName,
+                LatestDownloadUrl = latest.DownloadUrl,
+                ProjectTitle = !string.IsNullOrWhiteSpace(latest.ProjectTitle) ? latest.ProjectTitle : (entry.ProjectTitle ?? entry.DisplayName),
+                Hash = latest.Hash,
+                HashType = latest.HashType,
+                ReleaseType = releaseType,
+                Warnings = warnings
+            };
+
+            return new AddonUpdateCheckResultModel
+            {
+                Status = isUpdateAvailable ? AddonUpdateStatus.UpdateAvailable : AddonUpdateStatus.UpToDate,
+                Message = isUpdateAvailable ? $"Update available: {latestVersionLabel}" : "Up to date",
+                UpdateInfo = info
+            };
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new AddonUpdateCheckResultModel
+            {
+                Status = AddonUpdateStatus.ProviderError,
+                Message = $"Update check failed: {ex.Message}"
+            };
+        }
+    }
+
+    /// <summary>Applies a checked data pack update using the shared <see cref="AddonUpdateCheckResult"/> model.</summary>
+    public async Task<string> UpdateFromCheckResultAsync(
+        string serverDir,
+        string worldDir,
+        string oldFileName,
+        AddonUpdateCheckResult updateInfo,
+        string mcVersion,
+        IProgress<DownloadProgress>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(updateInfo);
+        if (string.IsNullOrWhiteSpace(updateInfo.LatestDownloadUrl) || string.IsNullOrWhiteSpace(updateInfo.LatestFileName))
+        {
+            throw new InvalidOperationException("Update info is incomplete — missing download URL or filename.");
+        }
+
+        var entry = (await _manifest.LoadManifestAsync(serverDir)).Entries
+            .FirstOrDefault(e => e.FileName.Equals(oldFileName, StringComparison.OrdinalIgnoreCase))
+            ?? throw new InvalidOperationException("This data pack was not installed from a marketplace.");
+
+        var version = new MarketplaceVersion
+        {
+            Id = updateInfo.LatestVersionId ?? "",
+            Name = updateInfo.LatestVersionName ?? updateInfo.LatestVersionId ?? "",
+            VersionNumber = updateInfo.LatestVersionName,
+            ProjectId = entry.ProjectId,
+            ProjectTitle = updateInfo.ProjectTitle ?? entry.ProjectTitle ?? entry.DisplayName ?? oldFileName,
+            FileName = updateInfo.LatestFileName,
+            DownloadUrl = updateInfo.LatestDownloadUrl,
+            Hash = updateInfo.Hash,
+            HashType = updateInfo.HashType,
+            Sha1Hash = string.Equals(updateInfo.HashType, "sha1", StringComparison.OrdinalIgnoreCase) ? updateInfo.Hash : null,
+            ReleaseType = updateInfo.ReleaseType,
+            Warnings = updateInfo.Warnings?.ToList() ?? new List<string>(),
+            IconUrl = entry.IconUrl,
+            SelectedLoader = "datapack",
+            MatchedMinecraftVersion = Normalize(mcVersion)
+        };
+
+        return await UpdateAsync(serverDir, worldDir, oldFileName, version, mcVersion, progress, ct);
     }
 
     /// <summary>Returns tracked manifest metadata keyed by installed file name (case-insensitive).</summary>

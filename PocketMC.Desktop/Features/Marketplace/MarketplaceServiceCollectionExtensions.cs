@@ -34,6 +34,7 @@ using PocketMC.Application.Services.Setup;
 using PocketMC.Desktop.Features.Shell.Interfaces;
 using PocketMC.Infrastructure.Tunnel;
 using PocketMC.Desktop.Features.Tunnel;
+using PocketMC.Desktop.Infrastructure;
 using PocketMC.Infrastructure;
 using PocketMC.Domain.Storage;
 using PocketMC.Infrastructure.OS;
@@ -84,12 +85,14 @@ namespace PocketMC.Desktop.Features.Marketplace
                 sp.GetRequiredService<MarketplaceFileInstaller>(),
                 new AddonManifestService(sp.GetService<Microsoft.Extensions.Logging.ILogger<AddonManifestService>>(), "datapack_manifest.json"),
                 sp.GetRequiredService<AddonManifestService>()));
+            services.AddSingleton<ServerResourcePackService>();
             services.AddSingleton<AddonUpdateService>();
             services.AddSingleton<DependencyResolverService>();
             services.AddSingleton<AddonStateStore>();
             services.AddSingleton<AddonInventoryService>();
             services.AddSingleton<AddonToggleService>();
             services.AddSingleton<AddonUpdateCheckService>();
+            services.AddSingleton<IAddonAutoUpdateDialog, WpfAddonAutoUpdateDialog>();
             services.AddSingleton<AddonAutoUpdateService>();
 
             services.AddSingleton<InstanceUpdatePlanner>();

@@ -538,22 +538,25 @@ namespace PocketMC.Desktop.Features.Settings
 
         public void RefreshRunningState()
         {
-            foreach (var plugin in _allPlugins)
+            DispatchToUI(() =>
             {
-                plugin.CanEnable = plugin.IsDisabled && !IsServerRunning;
-                plugin.CanDisable = !plugin.IsDisabled && !IsServerRunning;
-            }
+                bool running = _isRunningCheck();
+                foreach (var plugin in _allPlugins)
+                {
+                    plugin.CanEnable = plugin.IsDisabled && !running;
+                    plugin.CanDisable = !plugin.IsDisabled && !running;
+                }
 
-            foreach (var mod in _allMods)
-            {
-                mod.CanEnable = mod.IsDisabled && !IsServerRunning;
-                mod.CanDisable = !mod.IsDisabled && !IsServerRunning;
-            }
+                foreach (var mod in _allMods)
+                {
+                    mod.CanEnable = mod.IsDisabled && !running;
+                    mod.CanDisable = !mod.IsDisabled && !running;
+                }
 
-            OnPropertyChanged(nameof(IsServerRunning));
-            OnPropertyChanged(nameof(ShowServerRunningAddonMessage));
-            ApplyFiltersAndSort();
-            CommandManager.InvalidateRequerySuggested();
+                OnPropertyChanged(nameof(IsServerRunning));
+                OnPropertyChanged(nameof(ShowServerRunningAddonMessage));
+                CommandManager.InvalidateRequerySuggested();
+            });
         }
 
         // ── Bedrock addon management ──────────────────────────────────────
@@ -673,41 +676,32 @@ namespace PocketMC.Desktop.Features.Settings
             if (pack == null) return;
             if (_isRunningCheck())
             {
+                pack.NotifyToggleBinding();
                 _dialogService.ShowMessage("Server is Running", ServerRunningAddonMessage, DialogType.Warning);
                 return;
             }
 
+            var list = pack.PackType == BedrockPackType.Behavior ? _allBehaviorPacks : _allResourcePacks;
+            var previousOrders = list.Select(p => (Pack: p, p.LoadOrder)).ToList();
+
             bool targetState = !pack.IsEnabled;
             pack.IsEnabled = targetState;
 
-            var collection = pack.PackType == BedrockPackType.Behavior ? BehaviorPacks : ResourcePacks;
-            var list = pack.PackType == BedrockPackType.Behavior ? _allBehaviorPacks : _allResourcePacks;
-            var activePacks = list.Where(p => p.IsEnabled).ToList();
+            var activePacks = list
+                .Where(p => p.IsEnabled)
+                .OrderBy(p => p.LoadOrder > 0 ? p.LoadOrder : int.MaxValue)
+                .ThenBy(p => ReferenceEquals(p, pack) ? 1 : 0)
+                .ToList();
 
-            if (targetState)
+            int order = 1;
+            foreach (var activePack in activePacks)
             {
-                pack.LoadOrder = activePacks.Count;
-                int curIdx = collection.IndexOf(pack);
-                int targetIdx = activePacks.Count - 1;
-                if (curIdx >= 0 && targetIdx >= 0 && curIdx != targetIdx)
-                {
-                    collection.Move(curIdx, targetIdx);
-                }
+                activePack.LoadOrder = order++;
             }
-            else
+
+            if (!targetState)
             {
                 pack.LoadOrder = -1;
-                int order = 1;
-                foreach (var p in activePacks)
-                {
-                    p.LoadOrder = order++;
-                }
-                int curIdx = collection.IndexOf(pack);
-                int targetIdx = activePacks.Count;
-                if (curIdx >= 0 && targetIdx >= 0 && curIdx < targetIdx)
-                {
-                    collection.Move(curIdx, targetIdx);
-                }
             }
 
             try
@@ -717,8 +711,12 @@ namespace PocketMC.Desktop.Features.Settings
             }
             catch (Exception ex)
             {
-                // Revert on failure
+                // Revert toggled state and all renumbered LoadOrder values on failure.
                 pack.IsEnabled = !targetState;
+                foreach (var (snapshotPack, previousOrder) in previousOrders)
+                {
+                    snapshotPack.LoadOrder = previousOrder;
+                }
                 _dialogService.ShowMessage("Error", L.F("Could not toggle pack: {0}", ex.Message), DialogType.Error);
             }
         }
@@ -2633,11 +2631,8 @@ namespace PocketMC.Desktop.Features.Settings
         {
             switch (parameter)
             {
-                case ModItemViewModel mod:
-                    await ToggleInventoryItemAsync(mod.Kind, mod.State, mod.RelativePath);
-                    break;
-                case PluginItemViewModel plugin:
-                    await ToggleInventoryItemAsync(plugin.Kind, plugin.State, plugin.RelativePath);
+                case IToggleableAddonItem item:
+                    await ToggleInventoryItemAsync(item, item.Kind, item.State, item.RelativePath);
                     break;
                 case string path:
                     await ToggleModActiveAsync(path);
@@ -2650,17 +2645,21 @@ namespace PocketMC.Desktop.Features.Settings
             if (string.IsNullOrEmpty(path)) return;
 
             string fullPath = Path.GetFullPath(path);
-            ModItemViewModel? mod = _allMods.FirstOrDefault(m => string.Equals(Path.GetFullPath(m.Path), fullPath, StringComparison.OrdinalIgnoreCase));
-            if (mod != null)
+            IToggleableAddonItem? item = _allMods
+                .Cast<IToggleableAddonItem>()
+                .Concat(_allPlugins)
+                .FirstOrDefault(m => string.Equals(Path.GetFullPath(m.Path), fullPath, StringComparison.OrdinalIgnoreCase));
+            if (item != null)
             {
-                await ToggleInventoryItemAsync(mod.Kind, mod.State, mod.RelativePath);
+                await ToggleInventoryItemAsync(item, item.Kind, item.State, item.RelativePath);
             }
         }
 
-        private async Task ToggleInventoryItemAsync(AddonKind kind, AddonState state, string relativePath)
+        private async Task ToggleInventoryItemAsync(IToggleableAddonItem? targetItem, AddonKind kind, AddonState state, string relativePath)
         {
             if (_isRunningCheck())
             {
+                DispatchToUI(() => targetItem?.NotifyToggleBinding());
                 _dialogService.ShowMessage("Server is Running", ServerRunningAddonMessage, DialogType.Warning);
                 return;
             }
@@ -2671,6 +2670,7 @@ namespace PocketMC.Desktop.Features.Settings
 
             if (!result.Success)
             {
+                DispatchToUI(() => targetItem?.NotifyToggleBinding());
                 string title = result.ErrorCode == AddonToggleErrorCodes.ServerRunning
                     ? "Server is Running"
                     : "Could Not Toggle Add-on";
@@ -2678,89 +2678,63 @@ namespace PocketMC.Desktop.Features.Settings
                 return;
             }
 
-            LoadAddons();
+            targetItem ??= _allMods
+                .Cast<IToggleableAddonItem>()
+                .Concat(_allPlugins)
+                .FirstOrDefault(i => i.Kind == kind && string.Equals(i.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase));
+
+            if (targetItem != null && result.UpdatedItem != null)
+            {
+                AddonInventoryItem updated = result.UpdatedItem;
+                bool serverRunning = _isRunningCheck();
+                DispatchToUI(() =>
+                {
+                    targetItem.ApplyToggleState(updated.State, updated.RelativePath, updated.FullPath, serverRunning);
+                    CommandManager.InvalidateRequerySuggested();
+                });
+            }
+            else
+            {
+                LoadAddons();
+            }
+
             _onAddonChanged();
         }
     }
 
     // ── View models ───────────────────────────────────────────────────────
 
-    public class PluginItemViewModel : Core.Mvvm.ViewModelBase
+    internal interface IToggleableAddonItem
     {
-        private bool _isUpdating;
-
-        public string Name { get; set; } = "";
-        public string Path { get; set; } = "";
-        public string ApiVersion { get; set; } = "";
-        public double SizeKb { get; set; }
-        public bool IsMismatch { get; set; }
-        public DateTime LastModified { get; set; }
-
-        /// <summary>Reference to the manifest entry for provider/project lookups.</summary>
-        public AddonManifestEntry? ManifestEntry { get; set; }
-
-        public bool IsUpdating
-        {
-            get => _isUpdating;
-            set => SetProperty(ref _isUpdating, value);
-        }
-
-
-
-        /// <summary>True when this addon is tracked in the manifest (marketplace-installed).</summary>
-        public bool IsTracked => ManifestEntry != null;
-
-        // Extended fields for richer UI
-        public string FileName { get; set; } = "";
-        public string DisplayName { get; set; } = "";
-        public string RelativePath { get; set; } = "";
-        public string? Version { get; set; }
-        public string LoaderType { get; set; } = "Plugin";
-        public string SideLabel { get; set; } = "Server-only";
-        public ModSideSupport SideSupport { get; set; }
-        public bool ShowSideBadge => SideSupport == ModSideSupport.ClientOnly;
-        public string SourceLabel { get; set; } = "Manual";
-        public ImageSource? Icon { get; set; }
-        public bool IsDisabled { get; set; }
-        public AddonKind Kind { get; set; } = AddonKind.Plugin;
-        public AddonState State { get; set; } = AddonState.Enabled;
-        public bool IsIncompatible { get; set; }
-        public string? IncompatibleBadgeLabel { get; set; }
-        public string? IncompatibilityReason { get; set; }
-        public bool ShowIncompatibleBadge => IsIncompatible;
-        public string IncompatibleToolTip => !string.IsNullOrWhiteSpace(IncompatibleBadgeLabel) && !string.IsNullOrWhiteSpace(IncompatibilityReason)
-            ? $"{IncompatibleBadgeLabel}: {IncompatibilityReason}"
-            : (IncompatibilityReason ?? IncompatibleBadgeLabel ?? "Incompatible add-on");
-        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
-        public AddonUpdateStatus UpdateStatus
-        {
-            get => _updateStatus;
-            set => SetProperty(ref _updateStatus, value);
-        }
-        public AddonUpdateInfo? UpdateInfo { get; set; }
-        public bool CanEnable { get; set; }
-        public bool CanDisable { get; set; }
-        public bool RequiresServerStopped { get; set; } = true;
-        public bool HasVersion => !string.IsNullOrEmpty(Version);
-        public string LoaderTypeForUpdate => ApiVersion;
-        public string ToggleActionLabel => IsDisabled ? "Enable" : "Disable";
-        public string ToggleToolTip => CanEnable || CanDisable
-            ? L.F("{0} this plugin", ToggleActionLabel)
-            : "Stop the server before enabling or disabling mods/plugins.";
-        public bool IsEnabled => !IsDisabled;
-        public bool CanToggle => CanEnable || CanDisable;
+        AddonKind Kind { get; }
+        AddonState State { get; }
+        string RelativePath { get; }
+        string Path { get; }
+        void ApplyToggleState(AddonState newState, string newRelativePath, string newFullPath, bool serverRunning);
+        void NotifyToggleBinding();
     }
 
-    public class ModItemViewModel : Core.Mvvm.ViewModelBase
+    public abstract class ToggleableAddonItemViewModel : Core.Mvvm.ViewModelBase, IToggleableAddonItem
     {
         private bool _isUpdating;
+        private string _path = "";
+        private string _relativePath = "";
+        private bool _isDisabled;
+        private AddonState _state = AddonState.Enabled;
+        private bool _canEnable;
+        private bool _canDisable;
+        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
+
+        protected abstract string ToggleTargetNoun { get; }
 
         public string Name { get; set; } = "";
-        public string Path { get; set; } = "";
+        public string Path
+        {
+            get => _path;
+            set => SetProperty(ref _path, value);
+        }
         public double SizeKb { get; set; }
         public DateTime LastModified { get; set; }
-        /// <summary>"behavior" | "resource" for BDS; empty for Java mods.</summary>
-        public string AddonType { get; set; } = "";
 
         /// <summary>Reference to the manifest entry for provider/project lookups.</summary>
         public AddonManifestEntry? ManifestEntry { get; set; }
@@ -2771,52 +2745,132 @@ namespace PocketMC.Desktop.Features.Settings
             set => SetProperty(ref _isUpdating, value);
         }
 
-
-
         /// <summary>True when this addon is tracked in the manifest (marketplace-installed).</summary>
         public bool IsTracked => ManifestEntry != null;
 
-        // Extended fields for richer UI
         public string FileName { get; set; } = "";
         public string DisplayName { get; set; } = "";
-        public string RelativePath { get; set; } = "";
+        public string RelativePath
+        {
+            get => _relativePath;
+            set => SetProperty(ref _relativePath, value);
+        }
         public string? Version { get; set; }
         public string LoaderType { get; set; } = "Unknown";
-        public string SourceLabel { get; set; } = "Manual";
-        public ImageSource? Icon { get; set; }
-        public bool IsClientOnly { get; set; }
-        public bool IsMetadataUnknown { get; set; }
-        public bool IsDisabled { get; set; }
-        public AddonKind Kind { get; set; } = AddonKind.Mod;
-        public AddonState State { get; set; } = AddonState.Enabled;
-        public bool IsIncompatible { get; set; }
-        public string? IncompatibleBadgeLabel { get; set; }
-        public string? IncompatibilityReason { get; set; }
-        public bool ShowIncompatibleBadge => IsIncompatible;
-        public string IncompatibleToolTip => !string.IsNullOrWhiteSpace(IncompatibleBadgeLabel) && !string.IsNullOrWhiteSpace(IncompatibilityReason)
-            ? $"{IncompatibleBadgeLabel}: {IncompatibilityReason}"
-            : (IncompatibilityReason ?? IncompatibleBadgeLabel ?? "Incompatible add-on");
-        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
-        public AddonUpdateStatus UpdateStatus
-        {
-            get => _updateStatus;
-            set => SetProperty(ref _updateStatus, value);
-        }
-        public AddonUpdateInfo? UpdateInfo { get; set; }
-        public bool CanEnable { get; set; }
-        public bool CanDisable { get; set; }
-        public bool RequiresServerStopped { get; set; } = true;
-        public bool HasVersion => !string.IsNullOrEmpty(Version);
-        public string ToggleActionLabel => IsDisabled ? "Enable" : "Disable";
-        public string ToggleToolTip => CanEnable || CanDisable
-            ? L.F("{0} this mod", ToggleActionLabel)
-            : "Stop the server before enabling or disabling mods/plugins.";
-        public bool IsEnabled => !IsDisabled;
-        public bool CanToggle => CanEnable || CanDisable;
-
         public string SideLabel { get; set; } = "Unknown";
         public ModSideSupport SideSupport { get; set; }
         public bool ShowSideBadge => SideSupport == ModSideSupport.ClientOnly;
+        public string SourceLabel { get; set; } = "Manual";
+        public ImageSource? Icon { get; set; }
+        public bool IsDisabled
+        {
+            get => _isDisabled;
+            set
+            {
+                if (SetProperty(ref _isDisabled, value))
+                {
+                    OnPropertyChanged(nameof(IsEnabled));
+                    OnPropertyChanged(nameof(ToggleActionLabel));
+                    OnPropertyChanged(nameof(ToggleToolTip));
+                }
+            }
+        }
+        public AddonKind Kind { get; set; }
+        public AddonState State
+        {
+            get => _state;
+            set => SetProperty(ref _state, value);
+        }
+        public bool IsIncompatible { get; set; }
+        public string? IncompatibleBadgeLabel { get; set; }
+        public string? IncompatibilityReason { get; set; }
+        public bool ShowIncompatibleBadge => IsIncompatible;
+        public string IncompatibleToolTip => !string.IsNullOrWhiteSpace(IncompatibleBadgeLabel) && !string.IsNullOrWhiteSpace(IncompatibilityReason)
+            ? $"{IncompatibleBadgeLabel}: {IncompatibilityReason}"
+            : (IncompatibilityReason ?? IncompatibleBadgeLabel ?? "Incompatible add-on");
+        public AddonUpdateStatus UpdateStatus
+        {
+            get => _updateStatus;
+            set => SetProperty(ref _updateStatus, value);
+        }
+        public AddonUpdateInfo? UpdateInfo { get; set; }
+        public bool CanEnable
+        {
+            get => _canEnable;
+            set
+            {
+                if (SetProperty(ref _canEnable, value))
+                {
+                    OnPropertyChanged(nameof(CanToggle));
+                    OnPropertyChanged(nameof(ToggleToolTip));
+                }
+            }
+        }
+        public bool CanDisable
+        {
+            get => _canDisable;
+            set
+            {
+                if (SetProperty(ref _canDisable, value))
+                {
+                    OnPropertyChanged(nameof(CanToggle));
+                    OnPropertyChanged(nameof(ToggleToolTip));
+                }
+            }
+        }
+        public bool RequiresServerStopped { get; set; } = true;
+        public bool HasVersion => !string.IsNullOrEmpty(Version);
+        public string ToggleActionLabel => IsDisabled ? "Enable" : "Disable";
+        public string ToggleToolTip => CanEnable || CanDisable
+            ? L.F("{0} this {1}", ToggleActionLabel, ToggleTargetNoun)
+            : "Stop the server before enabling or disabling mods/plugins.";
+        public bool IsEnabled => !IsDisabled;
+        public bool CanToggle => CanEnable || CanDisable;
+
+        void IToggleableAddonItem.ApplyToggleState(AddonState newState, string newRelativePath, string newFullPath, bool serverRunning)
+        {
+            RelativePath = newRelativePath;
+            Path = newFullPath;
+            State = newState;
+            IsDisabled = newState == AddonState.Disabled;
+            CanEnable = IsDisabled && !serverRunning;
+            CanDisable = !IsDisabled && !serverRunning;
+        }
+
+        void IToggleableAddonItem.NotifyToggleBinding()
+        {
+            OnPropertyChanged(nameof(IsEnabled));
+            OnPropertyChanged(nameof(IsDisabled));
+        }
+    }
+
+    public class PluginItemViewModel : ToggleableAddonItemViewModel
+    {
+        public PluginItemViewModel()
+        {
+            Kind = AddonKind.Plugin;
+            LoaderType = "Plugin";
+            SideLabel = "Server-only";
+        }
+
+        protected override string ToggleTargetNoun => "plugin";
+        public string ApiVersion { get; set; } = "";
+        public bool IsMismatch { get; set; }
+        public string LoaderTypeForUpdate => ApiVersion;
+    }
+
+    public class ModItemViewModel : ToggleableAddonItemViewModel
+    {
+        public ModItemViewModel()
+        {
+            Kind = AddonKind.Mod;
+        }
+
+        protected override string ToggleTargetNoun => "mod";
+        /// <summary>"behavior" | "resource" for BDS; empty for Java mods.</summary>
+        public string AddonType { get; set; } = "";
+        public bool IsClientOnly { get; set; }
+        public bool IsMetadataUnknown { get; set; }
 
         public Brush SideBadgeBackground
         {
@@ -2899,6 +2953,11 @@ namespace PocketMC.Desktop.Features.Settings
                     OnPropertyChanged(nameof(IsLoadOrderVisible));
                 }
             }
+        }
+
+        internal void NotifyToggleBinding()
+        {
+            OnPropertyChanged(nameof(IsEnabled));
         }
 
         private int _loadOrder = -1;

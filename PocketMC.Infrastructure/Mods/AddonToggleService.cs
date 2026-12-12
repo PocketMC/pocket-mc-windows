@@ -123,7 +123,18 @@ public sealed class AddonToggleService
         }
 
         await _stateStore.SaveAsync(instanceRoot, state, cancellationToken);
-        return AddonToggleResult.Ok("Add-on disabled.");
+        return AddonToggleResult.Ok("Add-on disabled.", new AddonInventoryItem
+        {
+            InstanceId = metadata.Id,
+            Kind = kind,
+            State = AddonState.Disabled,
+            FileName = Path.GetFileName(entry.OriginalRelativePath),
+            RelativePath = AddonFileNamePolicy.NormalizeRelativePath(disabledRelativePath),
+            FullPath = disabledFullPath,
+            DisabledPath = disabledFullPath,
+            CanEnable = true,
+            CanDisable = false
+        });
     }
 
     public async Task<AddonToggleResult> EnableAsync(
@@ -198,7 +209,18 @@ public sealed class AddonToggleService
             await _stateStore.SaveAsync(instanceRoot, state, cancellationToken);
         }
 
-        return AddonToggleResult.Ok("Add-on enabled.");
+        return AddonToggleResult.Ok("Add-on enabled.", new AddonInventoryItem
+        {
+            InstanceId = metadata.Id,
+            Kind = kind,
+            State = AddonState.Enabled,
+            FileName = target.FileName,
+            RelativePath = target.RelativePath,
+            FullPath = target.FullPath,
+            DisabledPath = null,
+            CanEnable = false,
+            CanDisable = true
+        });
     }
 
     private static TogglePathResolution ResolveEnabledPath(

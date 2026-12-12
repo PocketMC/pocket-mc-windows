@@ -110,6 +110,7 @@ namespace PocketMC.Desktop.Features.Settings
         public bool SupportsNether => Profile.SupportsNether;
         public string DisplayNameLabel => Profile.DisplayNameLabel;
         public string DefaultServerPortText => Profile.DefaultServerPort;
+        public string WorldNavLabel => Profile.IsJava ? L.T("World & Data Packs") : L.T("World & Files");
 
         public ICommand SaveCommand { get; }
         public ICommand CancelCommand { get; }
@@ -178,6 +179,7 @@ namespace PocketMC.Desktop.Features.Settings
                     if (isMinecraftUpdate)
                     {
                         await Addons.UpdateAllAddonsAsync(null, true);
+                        await World.UpdateAllDataPacksAsync(suppressEmptyMessage: true);
                     }
                     ReloadCurrentInstance(serviceProvider);
                 });
@@ -231,6 +233,8 @@ namespace PocketMC.Desktop.Features.Settings
             General.GeyserBedrockPort = Metadata.GeyserBedrockPort?.ToString() ?? "19132";
             General.AutoStartWithApp = Metadata.AutoStartWithApp;
             Addons.AutoUpdateAddons = Metadata.AutoUpdateAddons;
+            World.AutoUpdateDataPacks = Metadata.AutoUpdateDataPacks;
+            World.AutoUpdateResourcePack = Metadata.AutoUpdateResourcePack;
             General.LoadIcon();
             Bedrock.ServerPortV6 = cfg.ServerPortV6;
             Bedrock.AllowCheats = cfg.AllowCheats;
@@ -579,6 +583,8 @@ namespace PocketMC.Desktop.Features.Settings
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;
             Metadata.AutoUpdateAddons = Addons.AutoUpdateAddons;
+            Metadata.AutoUpdateDataPacks = World.AutoUpdateDataPacks;
+            Metadata.AutoUpdateResourcePack = World.AutoUpdateResourcePack;
             Metadata.CustomBackupDirectory = Backups.CustomBackupDirectory;
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;
             Metadata.MaxBackupsToKeep = Backups.MaxBackupsToKeep;

@@ -49,4 +49,80 @@ public sealed class ServerSettingsXamlArchitectureTests
         // Progress bar should be in the bottom action bar
         Assert.InRange(progressIndex, bottomActionBarIndex, mainLayoutIndex);
     }
+
+    [Fact]
+    public void DataPacksSection_UsesModPluginParityUpdateCheckUi_WithoutInlineUpdateButton()
+    {
+        string xaml = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Settings",
+            "ServerSettingsPage.xaml"));
+
+        int start = xaml.IndexOf("<!-- SUB-PAGE 2: DATA PACKS (Java) -->", StringComparison.Ordinal);
+        int end = xaml.IndexOf("<!-- Empty Data Packs State -->", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string section = xaml[start..end];
+
+        Assert.DoesNotContain("Visibility=\"{Binding HasUpdate", section);
+        Assert.Contains("World.AutoUpdateDataPacks", section);
+        Assert.Contains("World.UpdateAllDataPacksCommand", section);
+        Assert.Contains("World.IsUpdatingAllDataPacks", section);
+        Assert.Contains("Check for Updates", section);
+        Assert.Contains("CheckUpdateCommand", section);
+    }
+
+    [Fact]
+    public void MarketplaceServices_RegisterWpfAddonAutoUpdateDialogForStartupAutoUpdater()
+    {
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection();
+        PocketMC.Desktop.Composition.ServiceCollectionExtensions.AddCoreInfrastructure(services);
+        PocketMC.Desktop.Features.Marketplace.MarketplaceServiceCollectionExtensions.AddMarketplace(services);
+
+        Assert.Contains(services, d => d.ServiceType == typeof(PocketMC.Application.Interfaces.Mods.IAddonAutoUpdateDialog));
+        Assert.Contains(services, d => d.ServiceType == typeof(PocketMC.Infrastructure.Mods.AddonAutoUpdateService));
+    }
+
+    [Fact]
+    public void SidebarWorldNavigationItem_MentionsDataPacksForJavaServers()
+    {
+        string xaml = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Settings",
+            "ServerSettingsPage.xaml"));
+        string vm = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Settings",
+            "ServerSettingsViewModel.cs"));
+
+        Assert.Contains("Content=\"{Binding WorldNavLabel, Mode=OneWay}\"", xaml);
+        Assert.Contains("Profile.IsJava ? L.T(\"World & Data Packs\") : L.T(\"World & Files\")", vm);
+    }
+
+    [Fact]
+    public void JavaResourcePackCard_HasAddonStyleControlsAndRequireToggle()
+    {
+        string xaml = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Settings",
+            "ServerSettingsPage.xaml"));
+
+        int start = xaml.IndexOf("<!-- Resource Pack (Java) -->", StringComparison.Ordinal);
+        int end = xaml.IndexOf("<!-- Empty Resource Pack State -->", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start);
+        string section = xaml[start..end];
+
+        Assert.Contains("World.AutoUpdateResourcePack", section);
+        Assert.Contains("World.ImportLocalResourcePackCommand", section);
+        Assert.Contains("World.RequireResourcePack", section);
+        Assert.Contains("World.ToggleResourcePackCommand", section);
+        Assert.Contains("World.CheckResourcePackUpdateCommand", section);
+        Assert.Contains("World.ClearResourcePackCommand", section);
+        Assert.Contains("World.IsResourcePackDisabled", section);
+        Assert.Contains("World.ResourcePackTitle", section);
+        Assert.Contains("World.ResourcePackIcon", section);
+    }
 }
