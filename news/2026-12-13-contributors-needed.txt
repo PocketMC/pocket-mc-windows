@@ -1,0 +1,59 @@
+---
+id: contributors-needed-2026-12-13
+lang:
+type: critical
+priority: critical
+popup: true
+published: 2026-12-13T13:52:00Z
+expires:
+minVersion:
+maxVersion:
+---
+
+title: Contributors Needed to Maintain PocketMC
+
+subtitle: Help keep PocketMC actively maintained, reliable, and free for everyone
+
+divider:
+
+heading: Why we are asking for help
+
+paragraph:
+PocketMC is an open-source, free Minecraft server manager maintained by a small team. As supported server engines, tunneling tools, and marketplace APIs continue to grow, we need active contributors to help keep updates, bug fixes, and community support moving forward.
+
+divider:
+
+heading: Where you can help
+
+list:
+- C# and WPF development across UI, server management, backups, and networking
+- Linux and macOS parity (Avalonia) and cross-platform testing
+- Testing new releases, reproducing issues, and verifying pull requests
+- Translations and localization packs (such as Simplified Chinese and new languages)
+- Documentation, guides, and helping players in our community Discord
+
+divider:
+
+heading: How to get started
+
+numbered-list:
+1. Read the Contributing Guide to set up the .NET 8 SDK and learn our Clean Architecture conventions.
+2. Browse open issues or feature requests, or join Discord to coordinate with the maintainers.
+3. Fork the repository, run the test suite locally, and submit a focused pull request.
+
+divider:
+
+important:
+Every contribution makes a real impact—whether it is fixing a small bug, improving translations, writing tests, or helping maintain core features.
+
+divider:
+
+link: PocketMC GitHub Repository | https://github.com/PocketMC/pocket-mc-windows
+
+link: Contributing Guide (Setup & Architecture) | https://github.com/PocketMC/pocket-mc-windows/blob/master/CONTRIBUTING.md
+
+link: Open Issues & Feature Requests | https://github.com/PocketMC/pocket-mc-windows/issues
+
+link: Localization Guide | https://github.com/PocketMC/pocket-mc-windows/blob/master/docs/features/localization.md
+
+link: Join our Community Discord | https://discord.gg/mWdMr8Mc2m

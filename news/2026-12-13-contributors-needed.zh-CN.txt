@@ -1,0 +1,59 @@
+---
+id: contributors-needed-2026-12-13
+lang: zh-CN
+type: critical
+priority: critical
+popup: true
+published: 2026-12-13T13:52:00Z
+expires:
+minVersion:
+maxVersion:
+---
+
+title: 诚邀贡献者共同维护 PocketMC
+
+subtitle: 帮助 PocketMC 保持持续更新、稳定可靠并永久免费开源
+
+divider:
+
+heading: 为什么我们需要你的帮助
+
+paragraph:
+PocketMC 是一款由小型团队维护的免费开源 Minecraft 服务器管理工具。随着支持的服务端核心、内网穿透工具以及资源市场接口不断增加，我们需要更多积极的贡献者共同推进版本更新、问题修复与社区支持。
+
+divider:
+
+heading: 你可以参与的方向
+
+list:
+- C# 与 WPF 桌面端开发（界面、服务器管理、备份及网络功能）
+- Linux 与 macOS（Avalonia）版本同步开发与跨平台测试
+- 新版本测试、问题复现与 Pull Request 验证
+- 多语言翻译与本地化语言包完善（如简体中文及更多语言）
+- 编写文档与教程，或在社区 Discord 协助解答玩家问题
+
+divider:
+
+heading: 如何开始贡献
+
+numbered-list:
+1. 阅读贡献指南，配置 .NET 8 SDK 并了解项目的整洁架构规范。
+2. 浏览现有 Issues 或功能建议，或加入 Discord 与维护者沟通认领任务。
+3. Fork 仓库并在本地运行测试套件后，提交清晰专注的 Pull Request。
+
+divider:
+
+important:
+无论贡献大小——哪怕只是修复一个小问题、完善翻译、补充测试或协助维护核心功能，都能为 PocketMC 带来切实帮助。
+
+divider:
+
+link: PocketMC GitHub 仓库 | https://github.com/PocketMC/pocket-mc-windows
+
+link: 贡献指南（环境配置与架构规范） | https://github.com/PocketMC/pocket-mc-windows/blob/master/CONTRIBUTING.md
+
+link: 查看 Issues 与功能建议 | https://github.com/PocketMC/pocket-mc-windows/issues
+
+link: 本地化与翻译指南 | https://github.com/PocketMC/pocket-mc-windows/blob/master/docs/features/localization.md
+
+link: 加入官方 Discord 社区 | https://discord.gg/mWdMr8Mc2m
