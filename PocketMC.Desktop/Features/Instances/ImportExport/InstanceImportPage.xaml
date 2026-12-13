@@ -249,7 +249,7 @@
                             </Grid>
                             
                             <ui:InfoBar Title="{loc:Tr 'Warning'}"
-                                        Message="Please select the correct server type and version or your server will break and not work in PocketMC."
+                                        Message="{loc:Tr 'Please select the correct server type and version or your server will break and not work in PocketMC.'}"
                                         Severity="Warning"
                                         IsOpen="True"
                                         IsClosable="False"

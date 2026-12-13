@@ -229,6 +229,12 @@ public sealed class InstanceExportServiceTests : IDisposable
             BackupIntervalHours = 6,
             MaxBackupsToKeep = 4,
             LastBackupTime = new DateTime(2026, 5, 29, 8, 0, 0, DateTimeKind.Utc),
+            LastScheduledRebootTime = new DateTime(2026, 5, 29, 9, 0, 0, DateTimeKind.Utc),
+            SimpleVoiceChatDetected = true,
+            SimpleVoiceChatTunnelId = "tun_123",
+            SimpleVoiceChatStatus = "TunnelActive",
+            PinnedAt = new DateTime(2026, 5, 28, 12, 0, 0, DateTimeKind.Utc),
+            IsHidden = true,
             CustomBackupDirectory = customBackupDirectory
         };
         WriteFile(instanceRoot, ".pocket-mc.json", JsonSerializer.Serialize(sourceMetadata));
@@ -251,6 +257,12 @@ public sealed class InstanceExportServiceTests : IDisposable
         InstanceMetadata exportedMetadata = ReadMetadata(archive);
         Assert.Equal(Guid.Empty, exportedMetadata.Id);
         Assert.Null(exportedMetadata.LastBackupTime);
+        Assert.Null(exportedMetadata.LastScheduledRebootTime);
+        Assert.False(exportedMetadata.SimpleVoiceChatDetected);
+        Assert.Null(exportedMetadata.SimpleVoiceChatTunnelId);
+        Assert.Null(exportedMetadata.SimpleVoiceChatStatus);
+        Assert.Null(exportedMetadata.PinnedAt);
+        Assert.False(exportedMetadata.IsHidden);
         Assert.Null(exportedMetadata.CustomBackupDirectory);
         Assert.Equal(6, exportedMetadata.BackupIntervalHours);
         Assert.Equal(4, exportedMetadata.MaxBackupsToKeep);

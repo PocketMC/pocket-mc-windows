@@ -356,10 +356,10 @@
                         <!-- World Generation Type -->
                         <TextBlock Text="{loc:Tr 'World Generation Type'}" Margin="0,0,0,6" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
                         <ComboBox x:Name="CmbLevelType" Margin="0,0,0,16" HorizontalAlignment="Stretch" MinHeight="40">
-                            <ComboBoxItem Content="{loc:Tr 'Default'}" IsSelected="True"/>
-                            <ComboBoxItem Content="{loc:Tr 'Flat'}"/>
-                            <ComboBoxItem Content="{loc:Tr 'LargeBiomes'}"/>
-                            <ComboBoxItem Content="{loc:Tr 'Amplified'}"/>
+                            <ComboBoxItem Content="{loc:Tr 'Default'}" Tag="default" IsSelected="True"/>
+                            <ComboBoxItem Content="{loc:Tr 'Flat'}" Tag="flat"/>
+                            <ComboBoxItem Content="{loc:Tr 'LargeBiomes'}" Tag="large_biomes"/>
+                            <ComboBoxItem Content="{loc:Tr 'Amplified'}" Tag="amplified"/>
                         </ComboBox>
                         
                         <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="0,8,0,24"/>
@@ -367,19 +367,19 @@
                         <!-- Default Gamemode -->
                         <TextBlock Text="{loc:Tr 'Default Gamemode'}" Margin="0,0,0,6" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
                         <ComboBox x:Name="CmbGamemode" Margin="0,0,0,16" HorizontalAlignment="Stretch" MinHeight="40">
-                            <ComboBoxItem Content="{loc:Tr 'Survival'}" IsSelected="True"/>
-                            <ComboBoxItem Content="{loc:Tr 'Creative'}"/>
-                            <ComboBoxItem Content="{loc:Tr 'Adventure'}"/>
-                            <ComboBoxItem Content="{loc:Tr 'Spectator'}"/>
+                            <ComboBoxItem Content="{loc:Tr 'Survival'}" Tag="survival" IsSelected="True"/>
+                            <ComboBoxItem Content="{loc:Tr 'Creative'}" Tag="creative"/>
+                            <ComboBoxItem Content="{loc:Tr 'Adventure'}" Tag="adventure"/>
+                            <ComboBoxItem Content="{loc:Tr 'Spectator'}" Tag="spectator"/>
                         </ComboBox>
 
                         <!-- World Difficulty -->
                         <TextBlock Text="{loc:Tr 'World Difficulty'}" Margin="0,0,0,6" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
                         <ComboBox x:Name="CmbDifficulty" Margin="0,0,0,16" HorizontalAlignment="Stretch" MinHeight="40">
-                            <ComboBoxItem Content="{loc:Tr 'Peaceful'}"/>
-                            <ComboBoxItem Content="{loc:Tr 'Easy'}" IsSelected="True"/>
-                            <ComboBoxItem Content="{loc:Tr 'Normal'}"/>
-                            <ComboBoxItem Content="{loc:Tr 'Hard'}"/>
+                            <ComboBoxItem Content="{loc:Tr 'Peaceful'}" Tag="peaceful"/>
+                            <ComboBoxItem Content="{loc:Tr 'Easy'}" Tag="easy" IsSelected="True"/>
+                            <ComboBoxItem Content="{loc:Tr 'Normal'}" Tag="normal"/>
+                            <ComboBoxItem Content="{loc:Tr 'Hard'}" Tag="hard"/>
                         </ComboBox>
 
                         <!-- Players Limit -->

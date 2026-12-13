@@ -244,7 +244,7 @@ public class GeyserProvisioningService
         {
             "paper" or "spigot" => "spigot",
             "fabric" => "fabric",
-            "forge" => IsNewerOrEqual(minecraftVersion, "1.20.5") ? "neoforge" : "forge",
+            "forge" => "forge",
             "neoforge" => "neoforge",
             _ => "spigot" // safe default
         };

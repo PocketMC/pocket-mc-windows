@@ -188,4 +188,14 @@ public sealed class LocalizationServiceTests
         using JsonDocument document = JsonDocument.Parse(reader.ReadToEnd());
         Assert.Equal(JsonValueKind.Object, document.RootElement.ValueKind);
     }
+
+    [Fact]
+    public void NewInstancePage_ResolvesEngineAndVersionSafeLevelTypes()
+    {
+        Assert.Equal("minecraft:normal", PocketMC.Desktop.Features.InstanceCreation.NewInstancePage.ResolveInitialLevelType("default", false, "1.21.4"));
+        Assert.Equal("minecraft:large_biomes", PocketMC.Desktop.Features.InstanceCreation.NewInstancePage.ResolveInitialLevelType("large_biomes", false, "1.21.4"));
+        Assert.Equal("largeBiomes", PocketMC.Desktop.Features.InstanceCreation.NewInstancePage.ResolveInitialLevelType("large_biomes", false, "1.16.5"));
+        Assert.Equal("DEFAULT", PocketMC.Desktop.Features.InstanceCreation.NewInstancePage.ResolveInitialLevelType("default", true, "1.21.90"));
+        Assert.Equal("FLAT", PocketMC.Desktop.Features.InstanceCreation.NewInstancePage.ResolveInitialLevelType("flat", true, "1.21.90"));
+    }
 }

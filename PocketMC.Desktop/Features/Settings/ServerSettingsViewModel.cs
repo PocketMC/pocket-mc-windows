@@ -346,15 +346,15 @@ namespace PocketMC.Desktop.Features.Settings
 
             if (!int.TryParse(General.ServerPort, out int port))
             {
-                PlayitAddress = "⚠ Invalid port number.";
-                if (HasGeyser) PlayitBedrockAddress = "⚠ Invalid port number.";
+                PlayitAddress = L.T("⚠ Invalid port number.");
+                if (HasGeyser) PlayitBedrockAddress = L.T("⚠ Invalid port number.");
                 return;
             }
             if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
             {
-                PlayitAddress = "⏳ Resolving tunnel...";
+                PlayitAddress = L.T("⏳ Resolving tunnel...");
             }
-            if (HasGeyser) PlayitBedrockAddress = "⏳ Resolving Bedrock tunnel...";
+            if (HasGeyser) PlayitBedrockAddress = L.T("⏳ Resolving Bedrock tunnel...");
             try
             {
                 IReadOnlyList<PortCheckRequest> requests = BuildPortRequestsForSettings(port);
@@ -410,8 +410,8 @@ namespace PocketMC.Desktop.Features.Settings
             }
             catch
             {
-                PlayitAddress = "⚠ Connection failed. Check your internet.";
-                if (HasGeyser) PlayitBedrockAddress = "⚠ Connection failed. Check your internet.";
+                PlayitAddress = L.T("⚠ Connection failed. Check your internet.");
+                if (HasGeyser) PlayitBedrockAddress = L.T("⚠ Connection failed. Check your internet.");
             }
         }
 
@@ -628,7 +628,20 @@ namespace PocketMC.Desktop.Features.Settings
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;
             Metadata.MaxBackupsToKeep = Backups.MaxBackupsToKeep;
 
-            _serverConfigurationService.Save(Metadata, currentServerDir, cfg);
+            if (Advanced.IsRawServerPropertiesDirty)
+            {
+                // Persist metadata changes without overwriting raw properties, then commit raw properties
+                // and reload structured GUI fields so both views remain synchronized.
+                _serverConfigurationService.SaveMetadataOnly(Metadata, currentServerDir, cfg);
+                _serverConfigurationService.SaveRawProperties(currentServerDir, Advanced.RawServerProperties);
+                Advanced.ClearDirtyRaw();
+                LoadAll(_playitApiClient);
+            }
+            else
+            {
+                _serverConfigurationService.Save(Metadata, currentServerDir, cfg);
+                Advanced.LoadRawProperties();
+            }
             if (!Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
             {
                 _applicationState.SetTunnelAddress(Metadata.Id, Metadata.CustomTunnelAddress);
@@ -640,11 +653,6 @@ namespace PocketMC.Desktop.Features.Settings
             if (_playitApiClient != null)
             {
                 _ = ResolveTunnelAddressAsync(_playitApiClient);
-            }
-            if (Advanced.IsRawServerPropertiesDirty)
-            {
-                _serverConfigurationService.SaveRawProperties(currentServerDir, Advanced.RawServerProperties);
-                Advanced.ClearDirtyRaw();
             }
 
             if (IsRunning)

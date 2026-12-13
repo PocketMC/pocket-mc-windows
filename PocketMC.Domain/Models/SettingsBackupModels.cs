@@ -29,6 +29,11 @@ namespace PocketMC.Domain.Models
         public string? LastSeenChangelogVersion { get; set; }
         public bool HasCompletedFirstLaunch { get; set; }
         public HashSet<int>? UserRemovedJavaVersions { get; set; }
+        public string? Language { get; set; }
+        public bool? UseDownloadMirrors { get; set; }
+        public string? CustomDownloadMirror { get; set; }
+        public int? DownloadThreads { get; set; }
+        public int? DownloadConcurrency { get; set; }
     }
 
     public class AppearanceBackupData
@@ -39,7 +44,9 @@ namespace PocketMC.Domain.Models
         public string? CustomBackgroundImagePath { get; set; }
         public bool HasMigratedToGreenWallpaperBlurTheme { get; set; }
         public bool HasMigratedToDefaultImageWallpaper { get; set; }
-        public int UiScaling { get; set; } = 100;
+        public int? UiScaling { get; set; }
+        public double? WallpaperBlurRadius { get; set; }
+        public double? WallpaperTintOpacity { get; set; }
     }
 
     public class StoragePathsBackupData
@@ -64,6 +71,7 @@ namespace PocketMC.Domain.Models
         public string AiProvider { get; set; } = "Gemini";
         public bool EnableAiSummarization { get; set; }
         public bool AlwaysAutoSummarize { get; set; }
+        public string? OllamaMode { get; set; }
         public Dictionary<string, string> AiModels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> AiEndpoints { get; set; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> AiApiKeys { get; set; } = new(StringComparer.OrdinalIgnoreCase);

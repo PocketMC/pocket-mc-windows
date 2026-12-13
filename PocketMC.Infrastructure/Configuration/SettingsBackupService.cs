@@ -43,7 +43,12 @@ namespace PocketMC.Infrastructure.Configuration
                     EnableTelemetry = settings.EnableTelemetry,
                     LastSeenChangelogVersion = settings.LastSeenChangelogVersion,
                     HasCompletedFirstLaunch = settings.HasCompletedFirstLaunch,
-                    UserRemovedJavaVersions = settings.UserRemovedJavaVersions != null ? new HashSet<int>(settings.UserRemovedJavaVersions) : null
+                    UserRemovedJavaVersions = settings.UserRemovedJavaVersions != null ? new HashSet<int>(settings.UserRemovedJavaVersions) : null,
+                    Language = settings.Language,
+                    UseDownloadMirrors = settings.UseDownloadMirrors,
+                    CustomDownloadMirror = settings.CustomDownloadMirror,
+                    DownloadThreads = settings.DownloadThreads,
+                    DownloadConcurrency = settings.DownloadConcurrency
                 };
             }
 
@@ -56,7 +61,10 @@ namespace PocketMC.Infrastructure.Configuration
                     CustomAccentColor = settings.CustomAccentColor,
                     CustomBackgroundImagePath = settings.CustomBackgroundImagePath,
                     HasMigratedToGreenWallpaperBlurTheme = settings.HasMigratedToGreenWallpaperBlurTheme,
-                    HasMigratedToDefaultImageWallpaper = settings.HasMigratedToDefaultImageWallpaper
+                    HasMigratedToDefaultImageWallpaper = settings.HasMigratedToDefaultImageWallpaper,
+                    UiScaling = settings.UiScaling,
+                    WallpaperBlurRadius = settings.WallpaperBlurRadius,
+                    WallpaperTintOpacity = settings.WallpaperTintOpacity
                 };
             }
 
@@ -91,6 +99,7 @@ namespace PocketMC.Infrastructure.Configuration
                     aiData.AiProvider = settings.AiProvider;
                     aiData.EnableAiSummarization = settings.EnableAiSummarization;
                     aiData.AlwaysAutoSummarize = settings.AlwaysAutoSummarize;
+                    aiData.OllamaMode = settings.OllamaMode;
                     if (settings.AiModels != null)
                     {
                         foreach (var kvp in settings.AiModels)
@@ -258,6 +267,26 @@ namespace PocketMC.Infrastructure.Configuration
                 {
                     targetSettings.UserRemovedJavaVersions = new HashSet<int>(package.AppBehavior.UserRemovedJavaVersions);
                 }
+                if (!string.IsNullOrWhiteSpace(package.AppBehavior.Language))
+                {
+                    targetSettings.Language = package.AppBehavior.Language;
+                }
+                if (package.AppBehavior.UseDownloadMirrors.HasValue)
+                {
+                    targetSettings.UseDownloadMirrors = package.AppBehavior.UseDownloadMirrors.Value;
+                }
+                if (package.AppBehavior.CustomDownloadMirror != null)
+                {
+                    targetSettings.CustomDownloadMirror = package.AppBehavior.CustomDownloadMirror;
+                }
+                if (package.AppBehavior.DownloadThreads is > 0)
+                {
+                    targetSettings.DownloadThreads = package.AppBehavior.DownloadThreads.Value;
+                }
+                if (package.AppBehavior.DownloadConcurrency is > 0)
+                {
+                    targetSettings.DownloadConcurrency = package.AppBehavior.DownloadConcurrency.Value;
+                }
             }
 
             // Appearance
@@ -267,6 +296,18 @@ namespace PocketMC.Infrastructure.Configuration
                 targetSettings.AccentColorMode = package.Appearance.AccentColorMode;
                 targetSettings.CustomAccentColor = package.Appearance.CustomAccentColor;
                 targetSettings.CustomBackgroundImagePath = package.Appearance.CustomBackgroundImagePath;
+                if (package.Appearance.UiScaling is > 0)
+                {
+                    targetSettings.UiScaling = package.Appearance.UiScaling.Value;
+                }
+                if (package.Appearance.WallpaperBlurRadius.HasValue)
+                {
+                    targetSettings.WallpaperBlurRadius = package.Appearance.WallpaperBlurRadius.Value;
+                }
+                if (package.Appearance.WallpaperTintOpacity.HasValue)
+                {
+                    targetSettings.WallpaperTintOpacity = package.Appearance.WallpaperTintOpacity.Value;
+                }
                 targetSettings.HasMigratedToGreenWallpaperBlurTheme = true;
                 targetSettings.HasMigratedToDefaultImageWallpaper = true;
             }
@@ -307,6 +348,10 @@ namespace PocketMC.Infrastructure.Configuration
                     targetSettings.AiProvider = package.AiConfiguration.AiProvider;
                     targetSettings.EnableAiSummarization = package.AiConfiguration.EnableAiSummarization;
                     targetSettings.AlwaysAutoSummarize = package.AiConfiguration.AlwaysAutoSummarize;
+                    if (!string.IsNullOrWhiteSpace(package.AiConfiguration.OllamaMode))
+                    {
+                        targetSettings.OllamaMode = package.AiConfiguration.OllamaMode;
+                    }
 
                     targetSettings.AiModels ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var kvp in package.AiConfiguration.AiModels)

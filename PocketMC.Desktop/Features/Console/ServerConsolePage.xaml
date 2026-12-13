@@ -106,14 +106,14 @@
 
                 <ui:InfoBar Grid.Row="0" x:Name="ReadOnlyLogInfoBar"
                              Title="{loc:Tr 'Read-only console'}"
-                             Message="Showing last session log. Start the server to create a new live session."
+                             Message="{loc:Tr 'Showing last session log. Start the server to create a new live session.'}"
                              Severity="Informational" Margin="0,0,0,10"
                              IsClosable="False"
                              Visibility="Collapsed"/>
 
                 <ui:InfoBar Grid.Row="1" x:Name="ResourceWarningBar"
                              Title="{loc:Tr 'High Resource Usage'}"
-                             Message="Your server is using over 80% of its assigned RAM. Performance may be impacted."
+                             Message="{loc:Tr 'Your server is using over 80% of its assigned RAM. Performance may be impacted.'}"
                              Severity="Warning" Margin="0,0,0,10"
                              IsClosable="False"
                              Visibility="Collapsed">

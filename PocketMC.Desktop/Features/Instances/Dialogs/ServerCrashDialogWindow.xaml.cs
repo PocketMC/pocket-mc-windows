@@ -199,7 +199,7 @@ Provide exact, numbered, step-by-step instructions for the user to resolve this 
             }
             else
             {
-                string errorMsg = !string.IsNullOrWhiteSpace(result.Error) ? result.Error : "AI provider did not return a response.";
+                string errorMsg = !string.IsNullOrWhiteSpace(result.Error) ? result.Error : L.T("AI provider did not return a response.");
                 AiMarkdownViewer.Markdown = L.F("> [!CAUTION]\n> **AI Analysis Failure**\n>\n> {0}", errorMsg);
             }
         }

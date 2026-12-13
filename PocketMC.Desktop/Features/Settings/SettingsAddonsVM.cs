@@ -2018,7 +2018,7 @@ namespace PocketMC.Desktop.Features.Settings
                 LoaderType = plugin.LoaderTypeForUpdate,
                 Version = plugin.Version,
                 SideSupport = ModSideSupport.ServerOnly,
-                SideLabel = "Server-only",
+                SideLabel = L.T("Server-only"),
                 Dependencies = Array.Empty<string>(),
 
             };
@@ -2857,7 +2857,7 @@ namespace PocketMC.Desktop.Features.Settings
         {
             Kind = AddonKind.Plugin;
             LoaderType = "Plugin";
-            SideLabel = "Server-only";
+            SideLabel = L.T("Server-only");
         }
 
         protected override string ToggleTargetNoun => "plugin";

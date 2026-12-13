@@ -2493,6 +2493,8 @@ namespace PocketMC.Desktop.Features.Setup
 
                 _settingsManager.Save(mergedSettings);
                 _applicationState.ApplySettings(mergedSettings);
+                LocalizationService.Instance.SetLanguage(mergedSettings.Language);
+                PocketMC.Infrastructure.Storage.DownloadTuning.Apply(mergedSettings);
 
                 // Apply visual/theme changes
                 if (Window.GetWindow(this) as MainWindow is MainWindow mainWin)

@@ -84,7 +84,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                 TxtOverallStatus.Text = L.F("Installing {0}/{1}: {2}...", current, total, item.ProjectTitle);
                 OverallProgressBar.Value = (double)(current - 1) / total * 100;
 
-                item.StatusText = "Downloading...";
+                item.StatusText = L.T("Downloading...");
                 item.StatusForeground = new SolidColorBrush(Color.FromRgb(0x89, 0xB4, 0xFA)); // Blue
                 item.IsDownloading = true;
                 item.ProgressValue = 0;
@@ -96,7 +96,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                     {
                         string downloaded = FormatBytes(dp.BytesRead);
                         string totalStr = FormatBytes(dp.TotalBytes);
-                        item.StatusText = $"Downloading... {downloaded} / {totalStr}";
+                        item.StatusText = L.F("Downloading... {0} / {1}", downloaded, totalStr);
                     }
                 });
 
@@ -105,21 +105,21 @@ namespace PocketMC.Desktop.Features.Marketplace
                     await Task.Run(async () => await InstallAction(item, progress, _cts.Token));
                     item.ProgressValue = 100;
                     item.IsDownloading = false;
-                    item.StatusText = "\u2713 Installed successfully";
+                    item.StatusText = L.T("\u2713 Installed successfully");
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xA6, 0xE3, 0xA1)); // Green
                     succeeded++;
                 }
                 catch (OperationCanceledException)
                 {
                     item.IsDownloading = false;
-                    item.StatusText = "Cancelled";
+                    item.StatusText = L.T("Cancelled");
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xF9, 0xE2, 0xAF)); // Yellow
                     break;
                 }
                 catch (Exception ex)
                 {
                     item.IsDownloading = false;
-                    item.StatusText = $"\u2717 Failed: {ex.Message}";
+                    item.StatusText = L.F("\u2717 Failed: {0}", ex.Message);
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xF3, 0x8B, 0xA8)); // Red
                     failed++;
                 }

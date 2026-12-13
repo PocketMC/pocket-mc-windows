@@ -101,7 +101,7 @@ public sealed class ServerConfigurationService
             ServerPortV6 = props.TryGetValue("server-portv6", out var portV6) ? portV6 : defaultPortV6,
             ServerIp = props.TryGetValue("server-ip", out var ip) ? ip : "",
             LevelType = props.TryGetValue("level-type", out var levelType) ? levelType : profile.DefaultLevelType,
-            OnlineMode = TryGetBool(props, "online-mode"),
+            OnlineMode = props.ContainsKey("online-mode") ? TryGetBool(props, "online-mode") : true,
             Pvp = props.ContainsKey("pvp") ? TryGetBool(props, "pvp") : true,
             WhiteList = TryGetBool(props, "white-list") || TryGetBool(props, "allow-list"),
             Gamemode = props.TryGetValue("gamemode", out var gamemode) ? gamemode : "survival",
@@ -131,31 +131,17 @@ public sealed class ServerConfigurationService
         return configuration;
     }
 
+    public void SaveMetadataOnly(InstanceMetadata metadata, string serverDir, ServerConfiguration configuration)
+    {
+        ApplyConfigurationToMetadata(metadata, configuration);
+        _instanceManager.SaveMetadata(metadata, serverDir);
+    }
+
     public void Save(InstanceMetadata metadata, string serverDir, ServerConfiguration configuration)
     {
         var profile = ServerSettingsProfile.FromMetadata(metadata, _geyserDetector.IsGeyserInstalled(serverDir));
 
-        metadata.MinRamMb = configuration.MinRamMb;
-        metadata.MaxRamMb = configuration.MaxRamMb;
-        metadata.EnableAutoRestart = configuration.EnableAutoRestart;
-        metadata.MaxAutoRestarts = configuration.MaxAutoRestarts;
-        metadata.AutoRestartDelaySeconds = configuration.AutoRestartDelaySeconds;
-        metadata.EnableScheduledReboot = configuration.EnableScheduledReboot;
-        metadata.ScheduledRebootMode = configuration.ScheduledRebootMode;
-        metadata.ScheduledRebootTime = configuration.ScheduledRebootTime;
-        metadata.ScheduledRebootIntervalHours = configuration.ScheduledRebootIntervalHours;
-        metadata.ScheduledRebootWarning = configuration.ScheduledRebootWarning;
-        metadata.ScheduledRebootWarningSeconds = configuration.ScheduledRebootWarningSeconds;
-        metadata.EnableAutomatedBackupRetention = configuration.EnableAutomatedBackupRetention;
-        metadata.ExcludeManualBackupsFromKeepLimit = configuration.ExcludeManualBackupsFromKeepLimit;
-        metadata.BackupIntervalHours = configuration.BackupIntervalHours;
-        metadata.MaxBackupsToKeep = configuration.MaxBackupsToKeep;
-        metadata.CustomJavaPath = string.IsNullOrWhiteSpace(configuration.CustomJavaPath) ? null : configuration.CustomJavaPath;
-        metadata.AdvancedJvmArgs = string.IsNullOrWhiteSpace(configuration.AdvancedJvmArgs) ? null : configuration.AdvancedJvmArgs.Trim();
-        metadata.Motd = configuration.Motd;
-        if (int.TryParse(configuration.MaxPlayers, out int mp)) metadata.MaxPlayers = mp;
-        if (int.TryParse(configuration.ServerPort, out int sp)) metadata.ServerPort = sp;
-
+        ApplyConfigurationToMetadata(metadata, configuration);
         _instanceManager.SaveMetadata(metadata, serverDir);
 
         var propsFile = GetPropertiesPath(serverDir);
@@ -190,16 +176,16 @@ public sealed class ServerConfigurationService
 
         props["online-mode"] = configuration.OnlineMode ? "true" : "false";
         props["pvp"] = configuration.Pvp ? "true" : "false";
-        // Bedrock/PocketMine use "allow-list", Java uses "white-list"
-        if (profile.IsJava)
-        {
-            props["white-list"] = configuration.WhiteList ? "true" : "false";
-            props.Remove("allow-list");
-        }
-        else
+        // Bedrock Dedicated Server uses "allow-list"; Java and PocketMine-MP use "white-list".
+        if (profile.IsBedrockDedicated)
         {
             props["allow-list"] = configuration.WhiteList ? "true" : "false";
             props.Remove("white-list");
+        }
+        else
+        {
+            props["white-list"] = configuration.WhiteList ? "true" : "false";
+            props.Remove("allow-list");
         }
         props["gamemode"] = configuration.Gamemode;
         props["difficulty"] = configuration.Difficulty;
@@ -218,6 +204,14 @@ public sealed class ServerConfigurationService
             if (!string.IsNullOrWhiteSpace(configuration.SimulationDistance))
                 props["simulation-distance"] = configuration.SimulationDistance;
             RemoveBedrockProperties(props);
+        }
+        else if (profile.IsPocketMine)
+        {
+            RemoveJavaOnlyProperties(props);
+            RemoveBedrockProperties(props);
+            props["spawn-protection"] = configuration.SpawnProtection;
+            props["allow-flight"] = configuration.AllowFlight ? "true" : "false";
+            props.Remove("simulation-distance");
         }
         else
         {
@@ -398,6 +392,30 @@ public sealed class ServerConfigurationService
         props.Remove("default-player-permission-level");
         props.Remove("tick-distance");
         props.Remove("emit-server-telemetry");
+    }
+
+    private static void ApplyConfigurationToMetadata(InstanceMetadata metadata, ServerConfiguration configuration)
+    {
+        metadata.MinRamMb = configuration.MinRamMb;
+        metadata.MaxRamMb = configuration.MaxRamMb;
+        metadata.EnableAutoRestart = configuration.EnableAutoRestart;
+        metadata.MaxAutoRestarts = configuration.MaxAutoRestarts;
+        metadata.AutoRestartDelaySeconds = configuration.AutoRestartDelaySeconds;
+        metadata.EnableScheduledReboot = configuration.EnableScheduledReboot;
+        metadata.ScheduledRebootMode = configuration.ScheduledRebootMode;
+        metadata.ScheduledRebootTime = configuration.ScheduledRebootTime;
+        metadata.ScheduledRebootIntervalHours = configuration.ScheduledRebootIntervalHours;
+        metadata.ScheduledRebootWarning = configuration.ScheduledRebootWarning;
+        metadata.ScheduledRebootWarningSeconds = configuration.ScheduledRebootWarningSeconds;
+        metadata.EnableAutomatedBackupRetention = configuration.EnableAutomatedBackupRetention;
+        metadata.ExcludeManualBackupsFromKeepLimit = configuration.ExcludeManualBackupsFromKeepLimit;
+        metadata.BackupIntervalHours = configuration.BackupIntervalHours;
+        metadata.MaxBackupsToKeep = configuration.MaxBackupsToKeep;
+        metadata.CustomJavaPath = string.IsNullOrWhiteSpace(configuration.CustomJavaPath) ? null : configuration.CustomJavaPath;
+        metadata.AdvancedJvmArgs = string.IsNullOrWhiteSpace(configuration.AdvancedJvmArgs) ? null : configuration.AdvancedJvmArgs.Trim();
+        metadata.Motd = configuration.Motd;
+        if (int.TryParse(configuration.MaxPlayers, out int mp)) metadata.MaxPlayers = mp;
+        if (int.TryParse(configuration.ServerPort, out int sp)) metadata.ServerPort = sp;
     }
 }
 

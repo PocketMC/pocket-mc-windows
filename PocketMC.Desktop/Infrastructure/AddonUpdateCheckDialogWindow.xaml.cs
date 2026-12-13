@@ -14,7 +14,7 @@ namespace PocketMC.Desktop.Infrastructure
     public class AddonUpdateCheckRowViewModel : ViewModelBase
     {
         private bool _isChecking;
-        private string _statusText = "Waiting...";
+        private string _statusText = L.T("Waiting...");
         private Brush _statusForeground = Brushes.Gray;
 
         public string DisplayName { get; init; } = "";
@@ -97,7 +97,7 @@ namespace PocketMC.Desktop.Infrastructure
                 OverallProgressBar.Value = (double)(current - 1) / total * 100;
 
                 item.IsChecking = true;
-                item.StatusText = "Checking...";
+                item.StatusText = L.T("Checking...");
                 item.StatusForeground = new SolidColorBrush(Color.FromRgb(0x89, 0xB4, 0xFA)); // Blue
 
                 try
@@ -122,14 +122,14 @@ namespace PocketMC.Desktop.Infrastructure
                 catch (OperationCanceledException)
                 {
                     item.IsChecking = false;
-                    item.StatusText = "Cancelled";
+                    item.StatusText = L.T("Cancelled");
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xF9, 0xE2, 0xAF)); // Yellow
                     break;
                 }
                 catch (Exception ex)
                 {
                     item.IsChecking = false;
-                    item.StatusText = $"Failed: {ex.Message}";
+                    item.StatusText = L.F("Failed: {0}", ex.Message);
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xF3, 0x8B, 0xA8)); // Red
                     failed++;
                 }

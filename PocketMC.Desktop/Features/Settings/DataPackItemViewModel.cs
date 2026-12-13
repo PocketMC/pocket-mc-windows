@@ -17,7 +17,7 @@ namespace PocketMC.Desktop.Features.Settings
         private string _displayName;
         private string? _version;
         private string? _minecraftVersion;
-        private string _sourceLabel = "Manual";
+        private string _sourceLabel = L.T("Manual");
         private ImageSource? _icon;
         private bool _canToggle = true;
         private bool _isUpdating;

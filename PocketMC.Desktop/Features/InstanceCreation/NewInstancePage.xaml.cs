@@ -642,21 +642,27 @@ namespace PocketMC.Desktop.Features.InstanceCreation
                         props["level-seed"] = TxtSeed.Text.Trim();
                     }
 
+                    bool isPocketMine = serverType.StartsWith("Pocketmine", StringComparison.OrdinalIgnoreCase);
+
                     if (CmbLevelType.SelectedItem is ComboBoxItem levelTypeItem)
                     {
-                        string levelType = levelTypeItem.Content?.ToString()?.ToLower() ?? "default";
-                        props["level-type"] = levelType;
+                        string levelTypeTag = levelTypeItem.Tag?.ToString() ?? "default";
+                        props["level-type"] = ResolveInitialLevelType(levelTypeTag, isBedrock || isPocketMine, selectedVersion.Id);
                     }
 
                     if (CmbGamemode.SelectedItem is ComboBoxItem gamemodeItem)
                     {
-                        string gamemode = gamemodeItem.Content?.ToString()?.ToLower() ?? "survival";
+                        string gamemode = gamemodeItem.Tag?.ToString() ?? "survival";
+                        if ((isBedrock || isPocketMine) && string.Equals(gamemode, "spectator", StringComparison.OrdinalIgnoreCase))
+                        {
+                            gamemode = "survival";
+                        }
                         props["gamemode"] = gamemode;
                     }
 
                     if (CmbDifficulty.SelectedItem is ComboBoxItem difficultyItem)
                     {
-                        string difficulty = difficultyItem.Content?.ToString()?.ToLower() ?? "easy";
+                        string difficulty = difficultyItem.Tag?.ToString() ?? "easy";
                         props["difficulty"] = difficulty;
                     }
 
@@ -664,9 +670,17 @@ namespace PocketMC.Desktop.Features.InstanceCreation
                     metadata.MaxPlayers = maxPlayers;
 
                     // BDS defaults allow-list=true in its downloaded server.properties, which prevents joining.
-                    // PocketMC should default it to false upon creation (Java servers default false implicitly, but we set it anyway).
-                    props["allow-list"] = "false";
-                    props["white-list"] = "false";
+                    // PocketMC defaults it to false upon creation (Bedrock uses allow-list; Java/PocketMine use white-list).
+                    if (isBedrock)
+                    {
+                        props["allow-list"] = "false";
+                        props.Remove("white-list");
+                    }
+                    else
+                    {
+                        props["white-list"] = "false";
+                        props.Remove("allow-list");
+                    }
 
                     ServerPropertiesParser.Write(propsFile, props);
 
@@ -1022,6 +1036,30 @@ namespace PocketMC.Desktop.Features.InstanceCreation
                 }
                 parent = VisualTreeHelper.GetParent(parent);
             }
+        }
+
+        internal static string ResolveInitialLevelType(string levelTypeTag, bool isBedrockOrPocketMine, string? minecraftVersion)
+        {
+            string normalized = (levelTypeTag ?? "default").Trim().ToLowerInvariant();
+            if (isBedrockOrPocketMine)
+            {
+                return normalized == "flat" ? "FLAT" : "DEFAULT";
+            }
+
+            bool usesNamespacedTypes = true;
+            if (PocketMC.Infrastructure.Java.JavaRuntimeResolver.TryParseVersion(minecraftVersion, out var parsed) &&
+                parsed < new Version(1, 19))
+            {
+                usesNamespacedTypes = false;
+            }
+
+            return normalized switch
+            {
+                "flat" => usesNamespacedTypes ? "minecraft:flat" : "flat",
+                "large_biomes" => usesNamespacedTypes ? "minecraft:large_biomes" : "largeBiomes",
+                "amplified" => usesNamespacedTypes ? "minecraft:amplified" : "amplified",
+                _ => usesNamespacedTypes ? "minecraft:normal" : "default"
+            };
         }
     }
 }

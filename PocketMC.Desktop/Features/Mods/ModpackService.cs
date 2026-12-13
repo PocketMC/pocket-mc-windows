@@ -135,7 +135,7 @@ namespace PocketMC.Desktop.Features.Mods
                 if (coreTask != null)
                 {
                     coreTask.IsDownloading = true;
-                    coreTask.StatusText = "Downloading...";
+                    coreTask.StatusText = L.T("Downloading...");
                 }
 
                 string jarPath = Path.Combine(instancePath, "server.jar");
@@ -199,7 +199,7 @@ namespace PocketMC.Desktop.Features.Mods
                             if (uiTask != null)
                             {
                                 uiTask.IsDownloading = true;
-                                uiTask.StatusText = "Downloading...";
+                                uiTask.StatusText = L.T("Downloading...");
                             }
 
                             if (string.IsNullOrEmpty(mod.DownloadUrl) || mod.DownloadUrl.StartsWith("CURSEFORGE:"))

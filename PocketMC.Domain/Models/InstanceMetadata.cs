@@ -92,5 +92,42 @@ namespace PocketMC.Domain.Models
 
         [System.Text.Json.Serialization.JsonIgnore]
         public EngineCompatibility Compatibility => new EngineCompatibility(ServerType);
+
+        /// <summary>
+        /// Creates a shallow copy of this metadata snapshot (all fields on <see cref="InstanceMetadata"/>
+        /// are immutable values/strings/dates).
+        /// </summary>
+        public InstanceMetadata Clone() => (InstanceMetadata)MemberwiseClone();
+
+        /// <summary>
+        /// Clears machine-local mutable runtime/status fields (backup timestamps, reboot timestamps,
+        /// play timestamps, and runtime tunnel/voice-chat state) while preserving portable server configuration.
+        /// </summary>
+        public void ClearRuntimeState()
+        {
+            LastPlayedAt = null;
+            LastBackupTime = null;
+            LastScheduledRebootTime = null;
+
+            SimpleVoiceChatDetected = false;
+            SimpleVoiceChatPort = null;
+            SimpleVoiceChatTunnelId = null;
+            SimpleVoiceChatTunnelAddress = null;
+            SimpleVoiceChatNumericTunnelAddress = null;
+            SimpleVoiceChatConfigPath = null;
+            SimpleVoiceChatVoiceHost = null;
+            SimpleVoiceChatPromptDismissed = false;
+            SimpleVoiceChatLastWarning = null;
+            SimpleVoiceChatStatus = null;
+        }
+
+        /// <summary>
+        /// Clears per-installation UI presentation state (dashboard pin/hide state).
+        /// </summary>
+        public void ClearLocalUiState()
+        {
+            PinnedAt = null;
+            IsHidden = false;
+        }
     }
 }

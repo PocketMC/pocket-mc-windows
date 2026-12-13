@@ -281,17 +281,8 @@ public sealed class InstanceImportService : IInstanceImportService
         metadata.MinecraftVersion = manifest.Software.MinecraftVersion;
         metadata.LoaderVersion = manifest.Software.LoaderVersion ?? string.Empty;
         metadata.CreatedAt = DateTime.UtcNow;
-        metadata.LastPlayedAt = null;
-        metadata.LastBackupTime = null;
-
-        // Tunnel state must be cleared because it's machine specific.
-        metadata.SimpleVoiceChatTunnelId = null;
-        metadata.SimpleVoiceChatTunnelAddress = null;
-        metadata.SimpleVoiceChatNumericTunnelAddress = null;
-        metadata.SimpleVoiceChatStatus = null;
-        metadata.SimpleVoiceChatLastWarning = null;
-        metadata.SimpleVoiceChatDetected = false;
-        metadata.SimpleVoiceChatConfigPath = null;
+        metadata.ClearRuntimeState();
+        metadata.ClearLocalUiState();
 
         string appRoot = _applicationState.IsConfigured ? _applicationState.GetRequiredAppRootPath() : string.Empty;
         metadata.CustomJavaPath = RestorePortablePath(metadata.CustomJavaPath, appRoot, isFile: true);

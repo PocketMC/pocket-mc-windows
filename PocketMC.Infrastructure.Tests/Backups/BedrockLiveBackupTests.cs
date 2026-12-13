@@ -225,6 +225,35 @@ public sealed class BedrockLiveBackupTests : IDisposable
         Assert.False(parsed.ContainsKey("../escape.txt"));
     }
 
+    [Fact]
+    public async Task RunBackupAsync_OnlineJavaWithoutRcon_SyncsAndResumesViaConsole()
+    {
+        WriteFile("server.properties", "level-name=world\n");
+        WriteFile(Path.Combine("world", "level.dat"), "world-data");
+
+        var commands = new List<string>();
+        var processMock = new Mock<IServerProcess>();
+        processMock.SetupGet(p => p.State).Returns(ServerState.Online);
+        processMock.Setup(p => p.WriteInputAsync(It.IsAny<string>()))
+            .Callback<string>(cmd =>
+            {
+                commands.Add(cmd);
+                if (cmd == "save-all flush")
+                {
+                    processMock.Raise(p => p.OnOutputLine += null!, "[12:00:00] [Server thread/INFO]: Saved the game");
+                }
+            })
+            .Returns(Task.CompletedTask);
+
+        var service = CreateBackupService(processMock.Object, isRunning: true);
+        var metadata = new InstanceMetadata { Id = Guid.NewGuid(), Name = "Paper", ServerType = "Paper" };
+
+        await service.RunBackupAsync(metadata, _root);
+
+        Assert.Single(Directory.GetFiles(Path.Combine(_root, "backups"), "*.zip"));
+        Assert.Equal(new[] { "save-off", "save-all flush", "save-on" }, commands);
+    }
+
     private sealed class TestableBackupService : BackupService
     {
         private readonly IServerProcess? _process;

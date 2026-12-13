@@ -2029,7 +2029,7 @@ namespace PocketMC.Desktop.Features.Settings
                             mergedResolved.Any(r => string.Equals(r.ProjectType, "resourcepack", StringComparison.OrdinalIgnoreCase) && r.IsSelected))
                         {
                             dep.IsSelected = false;
-                            dep.Warning = "Companion resource pack — only one resource pack URL can be set in server.properties.";
+                            dep.Warning = L.T("Companion resource pack — only one resource pack URL can be set in server.properties.");
                         }
 
                         mergedResolved.Add(dep);

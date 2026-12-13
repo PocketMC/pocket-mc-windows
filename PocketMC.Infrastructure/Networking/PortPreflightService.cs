@@ -447,7 +447,7 @@ public sealed class PortPreflightService
         {
             try
             {
-                return _configurationService.Load(CloneMetadata(metadata), serverDir);
+                return _configurationService.Load(metadata.Clone(), serverDir);
             }
             catch (Exception ex)
             {
@@ -459,55 +459,6 @@ public sealed class PortPreflightService
         {
             ServerPort = GetDefaultMainPort(metadata).ToString(),
             ServerIp = string.Empty
-        };
-    }
-
-    private static InstanceMetadata CloneMetadata(InstanceMetadata metadata)
-    {
-        return new InstanceMetadata
-        {
-            Id = metadata.Id,
-            Name = metadata.Name,
-            Description = metadata.Description,
-            ServerType = metadata.ServerType,
-            MinecraftVersion = metadata.MinecraftVersion,
-            LoaderVersion = metadata.LoaderVersion,
-            Motd = metadata.Motd,
-            MaxPlayers = metadata.MaxPlayers,
-            CreatedAt = metadata.CreatedAt,
-            LastPlayedAt = metadata.LastPlayedAt,
-            MinRamMb = metadata.MinRamMb,
-            MaxRamMb = metadata.MaxRamMb,
-            EnableAutomatedBackupRetention = metadata.EnableAutomatedBackupRetention,
-            ExcludeManualBackupsFromKeepLimit = metadata.ExcludeManualBackupsFromKeepLimit,
-            BackupIntervalHours = metadata.BackupIntervalHours,
-            MaxBackupsToKeep = metadata.MaxBackupsToKeep,
-            LastBackupTime = metadata.LastBackupTime,
-            EnableAutoRestart = metadata.EnableAutoRestart,
-            MaxAutoRestarts = metadata.MaxAutoRestarts,
-            AutoRestartDelaySeconds = metadata.AutoRestartDelaySeconds,
-            EnableScheduledReboot = metadata.EnableScheduledReboot,
-            ScheduledRebootMode = metadata.ScheduledRebootMode,
-            ScheduledRebootTime = metadata.ScheduledRebootTime,
-            ScheduledRebootIntervalHours = metadata.ScheduledRebootIntervalHours,
-            ScheduledRebootWarning = metadata.ScheduledRebootWarning,
-            ScheduledRebootWarningSeconds = metadata.ScheduledRebootWarningSeconds,
-            LastScheduledRebootTime = metadata.LastScheduledRebootTime,
-            CustomJavaPath = metadata.CustomJavaPath,
-            AdvancedJvmArgs = metadata.AdvancedJvmArgs,
-            HasGeyser = metadata.HasGeyser,
-            GeyserBedrockPort = metadata.GeyserBedrockPort,
-            ServerPort = metadata.ServerPort,
-            SimpleVoiceChatDetected = metadata.SimpleVoiceChatDetected,
-            SimpleVoiceChatPort = metadata.SimpleVoiceChatPort,
-            SimpleVoiceChatTunnelId = metadata.SimpleVoiceChatTunnelId,
-            SimpleVoiceChatTunnelAddress = metadata.SimpleVoiceChatTunnelAddress,
-            SimpleVoiceChatNumericTunnelAddress = metadata.SimpleVoiceChatNumericTunnelAddress,
-            SimpleVoiceChatConfigPath = metadata.SimpleVoiceChatConfigPath,
-            SimpleVoiceChatVoiceHost = metadata.SimpleVoiceChatVoiceHost,
-            SimpleVoiceChatPromptDismissed = metadata.SimpleVoiceChatPromptDismissed,
-            SimpleVoiceChatLastWarning = metadata.SimpleVoiceChatLastWarning,
-            SimpleVoiceChatStatus = metadata.SimpleVoiceChatStatus
         };
     }
 

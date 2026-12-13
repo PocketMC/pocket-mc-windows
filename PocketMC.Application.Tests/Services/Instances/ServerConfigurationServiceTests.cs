@@ -323,6 +323,50 @@ public sealed class ServerConfigurationServiceTests : IDisposable
         Assert.Equal(120, savedMetadata.ScheduledRebootWarningSeconds);
     }
 
+    [Fact]
+    public void Load_WhenOnlineModeMissing_DefaultsToTrue()
+    {
+        var manager = CreateManager(out var registry, out _);
+        var service = new ServerConfigurationService(manager, Mock.Of<IGeyserDetector>());
+        var metadata = manager.CreateInstance("Online Mode Default Test", "", "Paper");
+        string serverDir = registry.GetPath(metadata.Id)!;
+        File.WriteAllText(Path.Combine(serverDir, "server.properties"), "motd=Hello" + Environment.NewLine, new UTF8Encoding(false));
+
+        var configuration = service.Load(metadata, serverDir);
+
+        Assert.True(configuration.OnlineMode);
+    }
+
+    [Fact]
+    public void Save_PocketMineUsesWhiteListAndSkipsBedrockOnlyKeys()
+    {
+        var manager = CreateManager(out var registry, out _);
+        var service = new ServerConfigurationService(manager, Mock.Of<IGeyserDetector>());
+        var metadata = manager.CreateInstance("PocketMine Save Test", "", "Pocketmine (PHP)");
+        string serverDir = registry.GetPath(metadata.Id)!;
+        File.WriteAllText(Path.Combine(serverDir, "server.properties"), "allow-list=true\nserver-portv6=19133\n", new UTF8Encoding(false));
+
+        var configuration = new ServerConfiguration
+        {
+            Motd = "PM Server",
+            MaxPlayers = "20",
+            ServerPort = "19132",
+            WhiteList = true,
+            OnlineMode = true,
+            AllowFlight = true,
+            SpawnProtection = "12"
+        };
+
+        service.Save(metadata, serverDir, configuration);
+
+        var props = ServerPropertiesParser.Read(Path.Combine(serverDir, "server.properties"));
+        Assert.Equal("true", props["white-list"]);
+        Assert.Equal("true", props["allow-flight"]);
+        Assert.Equal("12", props["spawn-protection"]);
+        Assert.False(props.ContainsKey("allow-list"));
+        Assert.False(props.ContainsKey("server-portv6"));
+    }
+
     private sealed class MockAssetProvider : PocketMC.Application.Interfaces.IAssetProvider
     {
         public Stream? GetAssetStream(string assetName) => null;

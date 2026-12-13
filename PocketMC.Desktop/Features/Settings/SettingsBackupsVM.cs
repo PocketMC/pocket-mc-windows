@@ -86,7 +86,7 @@ namespace PocketMC.Desktop.Features.Settings
         private string _totalBackupsSizeText = string.Empty;
         public string TotalBackupsSizeText { get => _totalBackupsSizeText; set => SetProperty(ref _totalBackupsSizeText, value); }
 
-        private string _lastBackupTimeText = "Never";
+        private string _lastBackupTimeText = L.T("Never");
         public string LastBackupTimeText { get => _lastBackupTimeText; set => SetProperty(ref _lastBackupTimeText, value); }
 
         private string _diskSpaceText = string.Empty;
@@ -311,7 +311,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
             else
             {
-                LastBackupTimeText = "Never";
+                LastBackupTimeText = L.T("Never");
             }
 
             HasHealthWarning = warnings.Count > 0;
@@ -452,7 +452,7 @@ namespace PocketMC.Desktop.Features.Settings
             if (item == null) return;
             try
             {
-                item.IntegrityStatusText = "Verifying...";
+                item.IntegrityStatusText = L.T("Verifying...");
                 var result = await Task.Run(() => _backupService.VerifyBackupIntegrity(_serverDir, item.Name, item.FullPath));
 
                 if (result == null)
@@ -476,7 +476,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
             catch (Exception ex)
             {
-                item.IntegrityStatusText = $"Error: {ex.Message}";
+                item.IntegrityStatusText = L.F("Error: {0}", ex.Message);
             }
         }
     }
@@ -496,7 +496,7 @@ namespace PocketMC.Desktop.Features.Settings
         public string SizeDeltaText { get; set; } = "";
         public bool HasChecksum { get; set; }
 
-        private string _locationText = "Default";
+        private string _locationText = L.T("Default");
         public string LocationText { get => _locationText; set => SetProperty(ref _locationText, value); }
 
         private bool _integrityVerified;

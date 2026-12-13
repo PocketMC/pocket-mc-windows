@@ -336,6 +336,8 @@ public class BackupService
         var skippedFiles = new List<string>();
         LocalBackupResult result;
         bool bedrockHoldSent = false;
+        bool javaSyncUsedRcon = false;
+        bool javaSyncUsedConsole = false;
         IReadOnlyDictionary<string, long>? bedrockSnapshotLengths = null;
 
         try
@@ -354,9 +356,17 @@ public class BackupService
                 {
                     throw new InvalidOperationException("Stop PocketMine before backing up. Live snapshots require an engine-specific save protocol.");
                 }
-                else if (!await TrySyncSaveViaRconAsync(serverDir, onProgress))
+                else if (await TrySyncSaveViaRconAsync(serverDir, onProgress))
                 {
-                    throw new InvalidOperationException("Live backups require RCON and a confirmed flushed save. Stop the server or configure RCON.");
+                    javaSyncUsedRcon = true;
+                }
+                else if (process.State == ServerState.Online && await TrySyncSaveViaConsoleAsync(process, onProgress))
+                {
+                    javaSyncUsedConsole = true;
+                }
+                else
+                {
+                    throw new InvalidOperationException("Live backups require RCON or an online console to flush world saves. Stop the server or wait until it finishes starting.");
                 }
             }
 
@@ -417,18 +427,25 @@ public class BackupService
                 }
             }
         }
-        else if (isRunning && process != null && metadata.Compatibility.IsJavaEngine && GetServerProcessState(metadata.Id).IsRunning)
+        else if (isRunning && process != null && metadata.Compatibility.IsJavaEngine && (javaSyncUsedRcon || javaSyncUsedConsole) && GetServerProcessState(metadata.Id).IsRunning)
         {
             try
             {
-                if (!_configService.TryGetProperty(serverDir, "rcon.password", out string? password) || string.IsNullOrEmpty(password))
-                    throw new InvalidOperationException("RCON credentials are missing.");
-                _configService.TryGetProperty(serverDir, "rcon.port", out string? rawPort);
-                using var rcon = new RconClient("127.0.0.1", int.Parse(rawPort ?? "25575"), password);
-                await rcon.ConnectAsync();
-                string response = await rcon.ExecuteCommandAsync("save-on");
-                if (!response.Contains("enabled", StringComparison.OrdinalIgnoreCase) && !response.Contains("already", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("The server did not confirm save-on.");
+                if (javaSyncUsedRcon)
+                {
+                    if (!_configService.TryGetProperty(serverDir, "rcon.password", out string? password) || string.IsNullOrEmpty(password))
+                        throw new InvalidOperationException("RCON credentials are missing.");
+                    _configService.TryGetProperty(serverDir, "rcon.port", out string? rawPort);
+                    using var rcon = new RconClient("127.0.0.1", int.Parse(rawPort ?? "25575"), password);
+                    await rcon.ConnectAsync();
+                    string response = await rcon.ExecuteCommandAsync("save-on");
+                    if (!response.Contains("enabled", StringComparison.OrdinalIgnoreCase) && !response.Contains("already", StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("The server did not confirm save-on.");
+                }
+                else if (javaSyncUsedConsole)
+                {
+                    await ResumeJavaSaveViaConsoleAsync(process);
+                }
             }
             catch (Exception ex)
             {
@@ -550,6 +567,44 @@ public class BackupService
             _logger.LogDebug(ex, "RCON sync failed.");
             return false;
         }
+    }
+
+    private async Task<bool> TrySyncSaveViaConsoleAsync(IServerProcess process, Action<string>? onProgress)
+    {
+        var saveCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void HandleLine(string line)
+        {
+            if (!string.IsNullOrWhiteSpace(line) && SaveCompletedRegex.IsMatch(line))
+            {
+                saveCompleted.TrySetResult(true);
+            }
+        }
+
+        process.OnOutputLine += HandleLine;
+        try
+        {
+            onProgress?.Invoke("Syncing via console: save-off");
+            await process.WriteInputAsync("save-off");
+            onProgress?.Invoke("Syncing via console: save-all");
+            await process.WriteInputAsync("save-all flush");
+
+            Task completed = await Task.WhenAny(saveCompleted.Task, Task.Delay(BedrockSaveTimeout));
+            return completed == saveCompleted.Task && await saveCompleted.Task;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Console live save sync failed.");
+            return false;
+        }
+        finally
+        {
+            process.OnOutputLine -= HandleLine;
+        }
+    }
+
+    private static async Task ResumeJavaSaveViaConsoleAsync(IServerProcess process)
+    {
+        await process.WriteInputAsync("save-on");
     }
 
     internal virtual (bool IsRunning, IServerProcess? Process) GetServerProcessState(Guid instanceId)
