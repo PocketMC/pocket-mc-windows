@@ -259,6 +259,7 @@ jobs:
           $version = "${{ steps.config.outputs.version }}"
           $installerUrl = "${{ steps.config.outputs.link_releases }}/download/v$version/${{ steps.config.outputs.app_id }}-win-Setup.exe"
           $releaseNotesUrl = "${{ steps.config.outputs.link_releases }}/tag/v$version"
+          $today = (Get-Date).ToString("yyyy-MM-dd")
 
           # Allow release asset propagation on GitHub CDN
           Start-Sleep -Seconds 10
@@ -268,6 +269,7 @@ jobs:
             --version $version `
             --urls "$installerUrl|x64|user" `
             --release-notes-url $releaseNotesUrl `
+            --release-date $today `
             --token $env:WINGET_TOKEN `
             --submit
 
