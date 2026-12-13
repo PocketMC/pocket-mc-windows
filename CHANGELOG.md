@@ -95,7 +95,7 @@ Compared the `v1.9.10` tag (`c5e0c41`) against `dev` (`4f75886`) plus final rele
 - **Download Pipeline & Runtime Provisioning**
   - Serialized concurrent downloads targeting the same file, validated HTTP digests and `ETag`/`Last-Modified` validators across ranged segments/resumes, bounded mirror fallback loops, refused plaintext `http://` mirrors, staged Bedrock BDS/pack and PHP runtime swaps atomically, and fixed Forge `win_args.txt` selection and exit-code handling.
 - **Full-App Localization (`zh-CN`)**
-  - Localized modal dialogs, `InfoBar` banners, progress dialogs, file pickers, and ViewModel status labels across `PocketMC.Desktop`, and synced `zh-CN.json` to 2,047 entries with zero missing keys or placeholder mismatches.
+  - Localized modal dialogs, `InfoBar` banners, progress dialogs, file pickers, and ViewModel status labels across `PocketMC.Desktop`, and synced `zh-CN.json` to 2,058 entries with zero missing keys or placeholder mismatches.
 
 ### Tests
 

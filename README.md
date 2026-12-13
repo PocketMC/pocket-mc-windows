@@ -126,7 +126,7 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 - Embedded Playit tunnel agent v2.1.0 (playitd) with pinned SHA-256 integrity verification, isolated IPC via `--socket-path \\.\pipe\pocketmc-playit-<pid>`, and `--secret-path` credential isolation.
 - Dedicated Playit live binary console window with colorized logs, real-time search filtering, and copy controls.
 - Automatic tunnel discovery for matching instance ports.
-- Auto-creates tunnels for Java, Bedrock (with RakNet transport support), Geyser, PocketMine, and Simple Voice Chat when enabled.
+- Auto-creates tunnels for Java, Bedrock (UDP), Geyser, PocketMine, and Simple Voice Chat when enabled.
 - Per-server `AutoCreatePlayitTunnel` toggle with optional custom public address override (`CustomTunnelAddress`).
 - Interactive Ports Map with local ports, public addresses, roles, and live tunnel status.
 - Clear states for offline agents, invalid tokens, unclaimed agents, pending allocations, and account limits.

@@ -6,7 +6,7 @@ PocketMC is a native WPF/.NET 8 desktop app for local Minecraft server hosting. 
 
 ## Tech Stack
 
-- **Platform**: C# .NET 8 Desktop Runtime (WPF)
+- **Platform**: C# .NET 8 (WPF; self-contained release builds)
 - **UI Framework**: Wpf.Ui (MVVM Pattern)
 - **Architecture**: Clean Architecture (Domain -> Application -> Infrastructure -> Desktop)
 - **Testing**: xUnit, Moq

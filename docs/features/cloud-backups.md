@@ -9,7 +9,7 @@ PocketMC supports automated native cloud backups to **Google Drive**, **Dropbox*
 - **Secure Storage:** All OAuth access and refresh tokens are securely encrypted using Windows Data Protection API (DPAPI) at rest, bound to your Windows user account.
 - **Resilient Uploads & Downloads:** Heavy network processes run asynchronously in the background using an exponential backoff retry policy to handle transient network hiccups gracefully.
 - **Large File Support:** Uses chunked upload sessions to bypass HTTP constraints and handle backups of massive world archives seamlessly.
-- **Automated Retention:** Automatically prunes old backups per provider based on your configured retention count, with an option to exempt manual backups from the keep limit.
+- **Automated Retention:** Automatically prunes old cloud backups per provider based on your configured retention count (`RetentionCount`). (Local backups additionally support `ExcludeManualBackupsFromKeepLimit` to exempt manual backups from the local keep limit.)
 - **One-Click Restoration:** Download and restore remote cloud backups directly from the interface.
 
 ---
