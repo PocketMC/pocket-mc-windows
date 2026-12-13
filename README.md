@@ -36,7 +36,11 @@
 
 PocketMC is a native WPF/.NET 8 desktop app for hosting a local Minecraft server. It manages software downloads, isolated instances, app-managed Java and PHP runtimes, startup and shutdown, live metrics, logs, players, backups, cloud replication, add-ons, Playit.gg tunnels and a remote web dashboard all in one polished Windows UI.
 
-Your servers reside on your machine, in the app root you select. PocketMC is not a cloud host, a Minecraft client launcher or a Linux web panel masquerading as a Windows application.
+Your servers reside on your machine, in the app root you select. PocketMC is not a cloud hosting service or a Minecraft client launcher.
+
+Looking for another platform? See [PocketMC Linux & macOS](https://github.com/PocketMC/pocket-mc-linux-mac).
+
+> **Release availability:** This README describes the source branch you are viewing. Features may not yet be available in the latest stable installer. See [Releases](https://github.com/PocketMC/pocket-mc-windows/releases) for shipped versions.
 
 <br>
 
@@ -90,14 +94,14 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 - App-local Java provisioning through Adoptium: **Java 8, 11, 17, 21, and 25**.
 - Automatic version selection based on Minecraft version:
   - 1.0 – 1.16.4 → Java 8
-  - 1.16.5 – 1.17.1 → Java 11
-  - 1.18 – 1.20.4 → Java 17
-  - 1.20.5 – 1.21.1 → Java 21
-  - 1.21.2+ → Java 25
+  - 1.16.5 → Java 11
+  - 1.17 – 1.20.4 → Java 17
+  - 1.20.5 – 1.21.x → Java 21
+  - Calendar-versioned Minecraft 26.x → Java 25
 - Java 25 downloaded in the background automatically. Older versions pulled only when a selected Minecraft version requires them.
 - Custom Java path override for advanced users.
 - PocketMine-MP uses an app-managed PHP 8.2 PM5 runtime, nothing to install globally.
-- All downloads use retries, partial-file cleanup, safe promotion, and hash verification where upstream hashes exist.
+- Managed downloads support retries, partial-file cleanup, staged promotion, and hash verification where upstream hashes exist.
 - Missing bundled runtimes prompt for user confirmation before download or repair.
 
 </details>
@@ -122,7 +126,7 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 <br>
 
 - Built-in Playit agent provisioning and setup flow (simplified two-step wizard).
-- Embedded Playit tunnel agent v1.0.10 with verified SHA-256 integrity verification.
+- Managed Playit agent with SHA-256 verification, compatibility checks and automatic repair of missing or incompatible runtimes while retaining agent credentials.
 - Dedicated Playit live binary console window with colorized logs, real-time search filtering, and copy controls.
 - Automatic tunnel discovery for matching instance ports.
 - Auto-creates tunnels for Java, Bedrock, Geyser, PocketMine, and Simple Voice Chat when possible.
@@ -154,9 +158,12 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 - Add-on inventory: display names, versions, loader types, side-support labels, warnings, update status.
 - Three-dot (`···`) context menus and right-click options for add-on cards with direct Windows Explorer navigation (`/select`) into add-on and plugin configuration directories.
 - Enable/disable add-ons without manually renaming files.
-- Manual add-on update installation with compatibility checks.
+- Manual add-on updates with compatibility checks and optional automatic update checks on server startup.
+- Import Modrinth `.mrpack` modpacks and manage compatible server-side content.
 - Bedrock `.mcpack`, `.mcaddon`, `.zip` ingestion with manifest parsing and automatic pack registration.
 - Marketplace installs validate staged files, extensions, filenames, hashes, dependency failures, and unsafe modpack overrides.
+- Browse, install, update, enable, disable and remove Java data packs from World & Files while the server is stopped, with Modrinth and CurseForge integration.
+- Browse Java resource packs and configure the server resource-pack download URL and hash in `server.properties`.
 
 </details>
 
@@ -202,7 +209,7 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 <br>
 
 - Export a complete instance (server files, world, add-ons, metadata) to a portable archive.
-- Import an exported archive to restore or share an instance.
+- Import an exported archive to restore or share an instance, or import an existing server folder.
 - Cancellation support throughout the import/export flow.
 - Java exports include `eula.txt`, server properties, whitelist, ops, bans, and other root files.
 
@@ -214,10 +221,11 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 
 - Browser-based dashboard for managing servers from any device with light and dark mode support.
 - Start, stop, restart, view the live console, send commands, and manage players remotely.
-- Secure internet exposure via built-in **Cloudflare Quick Tunnels** or **Playit.gg HTTPS tunnels**, or restrict to LAN only.
+- Optional HTTPS internet exposure via built-in **Cloudflare Quick Tunnels** or **Playit.gg HTTPS tunnels**, or restrict to LAN only.
 - QR code generated for both local and public URLs, scan to open on mobile instantly.
 - Configurable host port (default: 25580) and per-feature access controls (console commands, player actions).
-- Granular multi-user permissions: manage multiple user accounts with independent access scopes (Console, Player Actions, Server Settings, Add-ons, File Manager).
+- Granular multi-user permissions and per-instance access restrictions, enforced by the remote API for console, player actions, server settings, add-ons, file management, backups and lifecycle controls.
+- Remote file browsing and editing, uploads, add-on management and backup operations, subject to granted permissions.
 - Password-protected sessions with token lifetime configuration and active session visibility.
 - **Discord integration:** link your Discord account and receive the public remote control URL directly in your DMs via the PocketMC Discord bot when a tunnel starts.
 - Pairing authorization flow with revocable device sessions.
@@ -225,14 +233,14 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 </details>
 
 <details>
-<summary><b> &nbsp;AI session summaries</b></summary>
+<summary><b> &nbsp;AI session summaries & crash analysis</b></summary>
 <br>
 
-Generates structured session summaries from server logs using your own API key or a local endpoint.
+Generate structured session summaries and actionable crash analysis from server logs using your own API key or a local endpoint.
 
 Supported providers: **Google Gemini** (Gemini 3.x generation default), **OpenAI** (GPT-5 and o-series support), **Anthropic Claude**, **Mistral AI**, **Groq**, **Ollama / compatible local endpoint**
 
-- Built-in Ollama Model Manager: discover local daemons, pull models with live byte-level progress and transfer speeds, remove obsolete weights, and route to local or cloud Ollama endpoints without mandatory API keys.
+- Built-in Ollama Model Manager: discover local daemons, select installed models, pull recommended or custom models with progress and cancellation, and delete unwanted local models. Local endpoints do not require an API key; cloud endpoints may require authentication.
 - Logs are preprocessed and sanitized (IPs, emails) before being sent. You own the API key and the provider choice.
 - Desktop toast notifications alert you when a summary completes, with direct one-click opening into cached markdown reports.
 
@@ -245,6 +253,7 @@ Supported providers: **Google Gemini** (Gemini 3.x generation default), **OpenAI
 - Dependency health monitoring for required services and runtimes.
 - Port diagnostics snapshots with conflict classification and recovery recommendations.
 - Diagnostic reporting service for structured issue capture.
+- Port conflict recovery suggestions and alternative port selection.
 
 </details>
 
@@ -257,12 +266,39 @@ Supported providers: **Google Gemini** (Gemini 3.x generation default), **OpenAI
 - Start minimized to tray on launch option.
 - Single-instance enforcement: launching the app a second time brings the existing window to the foreground.
 - `pocketmc://` custom URI protocol for deep linking (e.g., Discord bot integration).
-- Velopack update integration with automatic background updates.
+- Velopack update integration.
+- Granular application settings backup, restore and reset, with migration safeguards for existing preferences and protected credentials.
+- Keyboard shortcuts, screen-reader labels and accessible navigation.
+- Interface language selection with English fallback, bundled Simplified Chinese and support for additional JSON language packs. See [localization](docs/features/localization.md).
 - Windows UWP loopback helper for Minecraft Bedrock local access via `CheckNetIsolation.exe`.
 - Mica, Acrylic, Wallpaper Blur, custom background images, Wallpaper Blur Intensity (0-120 px), Darkness & Dimming tint opacity (0-100%), and dynamic accent colors.
 - Fully customizable Discord Rich Presence: toggle idle state, custom server name, online players, address/tunnel, engine icons, download button, and live in-app preview card.
 - Hardware rendering optimizer: 120Hz/144Hz/240Hz display sync, GPU hardware acceleration, ClearType text, and skeleton loading states.
 - Window geometry persistence: restores window position, size, and maximized state across sessions.
+
+</details>
+
+<br>
+
+<details>
+<summary><b> &nbsp;Download reliability &amp; network mirrors</b></summary>
+<br>
+
+- Configurable parallel download segments and concurrent file downloads, with single-stream fallback when a host does not support range requests.
+- Optional download mirrors and custom mirror templates for restricted or slow networks; mirrors are disabled by default.
+- Resume support for eligible single-stream downloads and integrity checks where expected hashes are available.
+- Optional Maven mirror routing for Forge and NeoForge installer dependencies.
+- See [Download Mirrors](docs/features/download-mirrors.md) for configuration and limitations.
+
+</details>
+
+<details>
+<summary><b> &nbsp;In-app news &amp; announcements</b></summary>
+<br>
+
+- News page with cached project announcements, unread indicators, optional article popups and manual refresh.
+- Validated plain-text articles with version and expiry filtering; cached articles remain available offline.
+- See [Remote News](docs/features/remote-news.md) for the publishing format.
 
 </details>
 
@@ -304,7 +340,8 @@ Download [`PocketMC-win-Setup.exe`](https://github.com/PocketMC/pocket-mc-window
 - Installs per-user, no admin rights required.
 - .NET 8 Desktop Runtime is required and prompted automatically if missing.
 - Java and PHP do not need to be globally installed. PocketMC provisions its own runtimes.
-- Updates are handled automatically through Velopack.
+- Updates are handled through Velopack.
+- Release automation also submits updates to the Windows Package Manager (WinGet) package `PocketMC.PocketMC` when configured. Package availability can be checked with `winget search --id PocketMC.PocketMC --exact`.
 
 <br>
 
@@ -341,15 +378,17 @@ Download [`PocketMC-win-Setup.exe`](https://github.com/PocketMC/pocket-mc-window
 <summary>Expand</summary>
 <br>
 
-**Prerequisites:** Windows 10 1809+ or Windows 11 · .NET 8 SDK · Visual Studio 2022 with *Desktop development with .NET*, or JetBrains Rider
+**Prerequisites:** Windows 10 1809+ or Windows 11 · .NET 10 SDK (see [`global.json`](global.json)) · an IDE compatible with the selected SDK, such as Visual Studio or JetBrains Rider, or the .NET CLI.
+
+The application targets .NET 8 for Windows; the SDK used to build it is separate from its runtime requirement.
 
 ```bash
 git clone https://github.com/PocketMC/pocket-mc-windows.git
 cd pocket-mc-windows
 
 dotnet restore
-dotnet build
-dotnet test
+dotnet build PocketMC.Desktop.sln
+dotnet test PocketMC.Desktop.sln
 dotnet run --project PocketMC.Desktop/PocketMC.Desktop.csproj
 ```
 
@@ -387,9 +426,7 @@ PocketMC Windows is engineered following strict **Clean Architecture** principle
 | **`PocketMC.RemoteControl.Tests`** | Tests embedded web server hosting, remote authentication, WebSocket streaming, rate limiting, and tunnel providers. |
 | **`PocketMC.Desktop.Tests`** | Tests WPF ViewModels, UI navigation, dialog workflows, theme coordination, and XAML binding integrity. |
 
-```
-Test Suite Execution: 980+ Tests across Domain, Application, Infrastructure, RemoteControl, and Desktop layers
-```
+Run `dotnet test PocketMC.Desktop.sln` to execute the current test suite across all five layers. See [CI](https://github.com/PocketMC/pocket-mc-windows/actions) for build and test results.
 
 </details>
 
@@ -397,6 +434,7 @@ Test Suite Execution: 980+ Tests across Domain, Application, Infrastructure, Rem
 
 ## Contact & Support
 
+- **Website:** [PocketMC](https://pocketmc.github.io/pocket-mc-website/)
 - **Official Inquiries:** [contactdslabs@gmail.com](mailto:contactdslabs@gmail.com)
 - **Community Discord:** [discord.gg/mWdMr8Mc2m](https://discord.gg/mWdMr8Mc2m)
 - **Issue Tracker:** [GitHub Issues](https://github.com/PocketMC/pocket-mc-windows/issues)
