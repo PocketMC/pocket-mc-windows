@@ -119,40 +119,28 @@ public sealed class AccentColorSettingsTests : IDisposable
     }
 
     [Fact]
-    public void ApplyCustomAccent_PopulatesAllControlAndButtonBrushesWithReadableForeground()
+    public async Task ApplyCustomAccent_PopulatesAllControlAndButtonBrushesWithReadableForeground()
     {
-        Exception? threadException = null;
-        var thread = new Thread(() =>
+        await PocketMC.Desktop.Tests.Features.Marketplace.SharedWpfStaHost.RunAsync(() =>
         {
-            try
-            {
-                var app = System.Windows.Application.Current ?? new System.Windows.Application();
-                var appState = new PocketMC.Application.Services.Shell.ApplicationState();
-                appState.Settings.WindowBackdrop = "FakeMica";
-                appState.Settings.AccentColorMode = AccentColorService.CustomMode;
-                appState.Settings.CustomAccentColor = "#744DA9";
+            var app = System.Windows.Application.Current!;
+            var appState = new PocketMC.Application.Services.Shell.ApplicationState();
+            appState.Settings.WindowBackdrop = "FakeMica";
+            appState.Settings.AccentColorMode = AccentColorService.CustomMode;
+            appState.Settings.CustomAccentColor = "#744DA9";
 
-                using var service = new AccentColorService(appState);
-                service.ApplyCustomAccent(Color.FromRgb(0x74, 0x4D, 0xA9));
+            using var service = new AccentColorService(appState);
+            service.ApplyCustomAccent(Color.FromRgb(0x74, 0x4D, 0xA9));
 
-                Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["AccentButtonForeground"]).Color);
-                Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["TextOnAccentFillColorPrimaryBrush"]).Color);
-                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["AccentButtonBackground"]).Color);
-                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SystemAccentColorPrimaryBrush"]).Color);
-                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["NavigationViewSelectionIndicatorForeground"]).Color);
-                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["ToggleSwitchFillOn"]).Color);
-                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SliderThumbBackground"]).Color);
-            }
-            catch (Exception ex)
-            {
-                threadException = ex;
-            }
+            Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["AccentButtonForeground"]).Color);
+            Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["TextOnAccentFillColorPrimaryBrush"]).Color);
+            Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["AccentButtonBackground"]).Color);
+            Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SystemAccentColorPrimaryBrush"]).Color);
+            Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["NavigationViewSelectionIndicatorForeground"]).Color);
+            Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["ToggleSwitchFillOn"]).Color);
+            Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SliderThumbBackground"]).Color);
+            return Task.CompletedTask;
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-
-        Assert.Null(threadException);
     }
 
     public void Dispose()

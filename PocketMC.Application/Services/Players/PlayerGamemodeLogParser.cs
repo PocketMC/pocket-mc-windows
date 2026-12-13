@@ -20,7 +20,7 @@ public sealed class PlayerGamemodeChangeEvent
 
 public static class PlayerGamemodeLogParser
 {
-    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(5);
 
     // Strips ANSI escape sequences (e.g. \x1b[0;33;49m)
     private static readonly Regex AnsiRegex = new(
@@ -137,74 +137,84 @@ public static class PlayerGamemodeLogParser
             return null;
         }
 
-        // 1. Try Set target gamemode (e.g. Set Steve's game mode to Creative Mode)
-        Match match = SetTargetGamemodeRegex.Match(cleanLine);
-        if (match.Success)
+        if (cleanLine.Contains("mode", StringComparison.OrdinalIgnoreCase))
         {
-            return CreateEvent(match, rawLine!);
+            // 1. Try Set target gamemode (e.g. Set Steve's game mode to Creative Mode)
+            Match match = SetTargetGamemodeRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
+
+            // 2. Try Set own gamemode (e.g. [Steve: Set own game mode to Creative Mode])
+            match = SetOwnGamemodeRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
+
+            // 3. Try Gamemode updated (e.g. Steve's game mode has been updated to Creative Mode)
+            match = GamemodeUpdatedRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
+
+            // 4. Try Game mode of player (e.g. Game mode of Steve has been updated to Creative Mode)
+            match = GameModeOfPlayerRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
+
+            // 5. Try Essentials / Plugin format (e.g. Set game mode Creative for Steve)
+            match = EssentialsSetGamemodeRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
+
+            // 6. Try Gamemode for player (e.g. Gamemode for Steve set to Creative)
+            match = GamemodeForPlayerRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
+
+            // 7. Try Bedrock direct set (e.g. Player Steve set game mode to Creative)
+            match = BedrockDirectSetRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
         }
 
-        // 2. Try Set own gamemode (e.g. [Steve: Set own game mode to Creative Mode])
-        match = SetOwnGamemodeRegex.Match(cleanLine);
-        if (match.Success)
+        if (cleanLine.Contains("/gm", StringComparison.OrdinalIgnoreCase) ||
+            cleanLine.Contains("/game", StringComparison.OrdinalIgnoreCase))
         {
-            return CreateEvent(match, rawLine!);
+            // 8. Try command issued by player (e.g. Steve issued server command: /gamemode creative)
+            Match match = CommandIssuedGamemodeRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateCommandEvent(match, rawLine!);
+            }
+
+            // 9. Try shorthand command issued (e.g. Steve issued server command: /gma)
+            match = CommandIssuedShorthandRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateCommandEvent(match, rawLine!);
+            }
         }
 
-        // 3. Try Gamemode updated (e.g. Steve's game mode has been updated to Creative Mode)
-        match = GamemodeUpdatedRegex.Match(cleanLine);
-        if (match.Success)
+        if (cleanLine.Contains("entity data", StringComparison.OrdinalIgnoreCase))
         {
-            return CreateEvent(match, rawLine!);
-        }
-
-        // 4. Try Game mode of player (e.g. Game mode of Steve has been updated to Creative Mode)
-        match = GameModeOfPlayerRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateEvent(match, rawLine!);
-        }
-
-        // 5. Try Essentials / Plugin format (e.g. Set game mode Creative for Steve)
-        match = EssentialsSetGamemodeRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateEvent(match, rawLine!);
-        }
-
-        // 6. Try Gamemode for player (e.g. Gamemode for Steve set to Creative)
-        match = GamemodeForPlayerRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateEvent(match, rawLine!);
-        }
-
-        // 7. Try Bedrock direct set (e.g. Player Steve set game mode to Creative)
-        match = BedrockDirectSetRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateEvent(match, rawLine!);
-        }
-
-        // 8. Try command issued by player (e.g. Steve issued server command: /gamemode creative)
-        match = CommandIssuedGamemodeRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateCommandEvent(match, rawLine!);
-        }
-
-        // 9. Try shorthand command issued (e.g. Steve issued server command: /gma)
-        match = CommandIssuedShorthandRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateCommandEvent(match, rawLine!);
-        }
-
-        // 10. Try entity data query response (e.g. Steve has the following entity data: 2)
-        match = EntityDataGamemodeRegex.Match(cleanLine);
-        if (match.Success)
-        {
-            return CreateEvent(match, rawLine!);
+            // 10. Try entity data query response (e.g. Steve has the following entity data: 2)
+            Match match = EntityDataGamemodeRegex.Match(cleanLine);
+            if (match.Success)
+            {
+                return CreateEvent(match, rawLine!);
+            }
         }
 
         return null;
