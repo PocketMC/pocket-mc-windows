@@ -266,7 +266,7 @@ jobs:
           Write-Host "Submitting $packageId v$version update to WinGet..."
           .\wingetcreate.exe update $packageId `
             --version $version `
-            --urls $installerUrl `
+            --urls "$installerUrl|x64|user" `
             --release-notes-url $releaseNotesUrl `
             --token $env:WINGET_TOKEN `
             --submit
