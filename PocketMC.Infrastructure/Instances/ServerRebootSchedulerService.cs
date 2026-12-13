@@ -398,9 +398,12 @@ public class ServerRebootSchedulerService : IDisposable
                 _instanceManager.SaveMetadata(meta, instancePath);
             }
 
-            _notificationService.ShowInformation(
-                "Server Rebooted",
-                $"Server '{meta.Name}' was rebooted per maintenance schedule.");
+            if (_applicationState.Settings.EnableServerRebootNotifications)
+            {
+                _notificationService.ShowInformation(
+                    "Server Rebooted",
+                    $"Server '{meta.Name}' was rebooted per maintenance schedule.");
+            }
         }
         catch (OperationCanceledException)
         {

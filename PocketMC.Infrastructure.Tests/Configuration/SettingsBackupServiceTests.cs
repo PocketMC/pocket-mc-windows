@@ -163,7 +163,8 @@ public sealed class SettingsBackupServiceTests
             WindowBackdrop = "FakeMica",
             CustomAccentColor = "#008B00",
             CurseForgeApiKey = "secret-cf",
-            EnableDiscordRpc = true
+            EnableDiscordRpc = true,
+            EnableServerRebootNotifications = false
         };
 
         var categories = new SettingsBackupCategories();
@@ -176,6 +177,11 @@ public sealed class SettingsBackupServiceTests
         Assert.Equal("#008B00", deserialized.Appearance.CustomAccentColor);
         Assert.NotNull(deserialized.StoragePaths);
         Assert.Equal(@"C:\PocketMC", deserialized.StoragePaths.AppRootPath);
+        Assert.NotNull(deserialized.Notifications);
+        Assert.False(deserialized.Notifications.EnableServerRebootNotifications);
+
+        var restored = _service.RestoreFromPackage(new AppSettings(), deserialized, new SettingsBackupCategories());
+        Assert.False(restored.EnableServerRebootNotifications);
     }
 
     [Fact]

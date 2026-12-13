@@ -450,4 +450,45 @@ public class ServerRebootSchedulerServiceTests : IDisposable
             "The Stopping/Stopped events the restart itself fires must not cancel the in-flight scheduled reboot.");
         Assert.False(service.IsRebootPending(instanceId));
     }
+
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task ExecuteScheduledRebootAsync_RespectsEnableServerRebootNotificationsSetting(
+        bool enableRebootNotifications,
+        int expectedNotificationCount)
+    {
+        _workspace.AppState.Settings.EnableServerRebootNotifications = enableRebootNotifications;
+        InstanceMetadata meta = _workspace.CreateInstance("reboot-notify-test");
+        meta.EnableScheduledReboot = true;
+        meta.ScheduledRebootMode = "Interval";
+        meta.ScheduledRebootIntervalHours = 1;
+        meta.ScheduledRebootWarning = false;
+        meta.ScheduledRebootWarningSeconds = 0;
+        _workspace.SaveMetadata(meta);
+
+        var processMock = new Mock<IServerProcess>();
+        processMock.Setup(p => p.State).Returns(ServerState.Online);
+
+        _lifecycleServiceMock.Setup(l => l.IsRunning(meta.Id)).Returns(true);
+        _lifecycleServiceMock.Setup(l => l.GetProcess(meta.Id)).Returns(processMock.Object);
+        _lifecycleServiceMock
+            .Setup(l => l.RestartAsync(meta.Id, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        using var service = CreateService();
+        var cts = new CancellationTokenSource();
+
+        var task = (Task)typeof(ServerRebootSchedulerService)
+            .GetMethod("ExecuteScheduledRebootAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .Invoke(service, new object?[] { meta, cts })!;
+        await task;
+
+        _lifecycleServiceMock.Verify(l => l.RestartAsync(meta.Id, It.IsAny<CancellationToken>()), Times.Once);
+        _notificationServiceMock.Verify(
+            n => n.ShowInformation(
+                "Server Rebooted",
+                It.Is<string>(msg => msg.Contains(meta.Name, StringComparison.Ordinal))),
+            Times.Exactly(expectedNotificationCount));
+    }
 }

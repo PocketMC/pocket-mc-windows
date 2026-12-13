@@ -623,6 +623,25 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Tr 'Server Reboot Notification'}" FontSize="14" FontWeight="Medium"/>
+                                <TextBlock Text="{loc:Tr 'Show a notification when a scheduled server reboot completes.'}"
+                                           TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           FontSize="12"
+                                           Margin="0,4,24,0"/>
+                            </StackPanel>
+                            <ui:ToggleSwitch x:Name="ToggleServerRebootNotifications"
+                                             Grid.Column="1"
+                                             VerticalAlignment="Center"
+                                             Checked="ToggleServerRebootNotifications_Changed"
+                                             Unchecked="ToggleServerRebootNotifications_Changed"/>
+                        </Grid>
+                        <Grid Margin="0,12,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center">
                                 <TextBlock Text="{loc:Tr 'Agent Connect Notification'}" FontSize="14" FontWeight="Medium"/>
                                 <TextBlock Text="{loc:Tr 'Show a notification when the Playit agent successfully connects.'}"
                                            TextWrapping="Wrap"

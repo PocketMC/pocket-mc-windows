@@ -71,8 +71,8 @@ internal static class SettingsDocumentCodec
                 nameof(AppSettings.DiscordRpc), nameof(AppSettings.EnableDiscordRpc), nameof(AppSettings.DiscordUserId),
                 nameof(AppSettings.DiscordApiUrl), nameof(AppSettings.DiscordApiKey),
                 nameof(AppSettings.EnableDiscordNotifications), nameof(AppSettings.EnableServerOnlineNotifications),
-                nameof(AppSettings.EnableAgentConnectNotifications), nameof(AppSettings.EnableRemoteControlNotifications),
-                nameof(AppSettings.EnableAiSummaryNotifications)
+                nameof(AppSettings.EnableServerRebootNotifications), nameof(AppSettings.EnableAgentConnectNotifications),
+                nameof(AppSettings.EnableRemoteControlNotifications), nameof(AppSettings.EnableAiSummaryNotifications)
             ]
         };
 

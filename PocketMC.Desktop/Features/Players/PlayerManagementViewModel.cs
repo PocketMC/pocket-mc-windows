@@ -564,12 +564,12 @@ public sealed class PlayerManagementViewModel : ViewModelBase, IDisposable
                 return;
             }
 
-            // 2. If server is online, query the live gamemode via console entity data query
-            if (IsServerOnline)
+            // 2. If Java server is online, query the live gamemode via console entity data query
+            if (IsServerOnline && UsesJavaNativePlayerData)
             {
                 if (TryFormatPlayerCommandTarget(playerName, out string formattedTarget, showDialog: false))
                 {
-                    _ = DispatchCommandAsync(L.F("data get entity {0} playerGameType", formattedTarget));
+                    _ = DispatchCommandAsync($"data get entity {formattedTarget} playerGameType");
                 }
             }
 
@@ -932,7 +932,7 @@ public sealed class PlayerManagementViewModel : ViewModelBase, IDisposable
 
         var pending = new PendingGamemodeChange(mode, player.ConfirmedGameMode, shouldRevertPersistedGamemode: UsesSidecarGamemode);
         _pendingGamemodePlayers[player.Name] = pending;
-        await DispatchCommandAsync(L.F("gamemode {0} {1}", mode, formattedName));
+        await DispatchCommandAsync($"gamemode {mode} {formattedName}");
         _ = RevertGamemodeAfterDelayAsync(player.Name, pending);
     }
 
@@ -1228,7 +1228,7 @@ public sealed class PlayerManagementViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        string command = CommandFormatter.AppendOptionalReason(L.F("kick {0}", formattedName), ban.Reason);
+        string command = CommandFormatter.AppendOptionalReason($"kick {formattedName}", ban.Reason);
         await DispatchCommandAsync(command);
     }
 

@@ -29,4 +29,19 @@ public sealed class PlayerManagementXamlArchitectureTests
 
         return count;
     }
+
+    [Fact]
+    public void ViewModel_GuardsJavaEntityDataQueryAndDoesNotLocalizeConsoleCommands()
+    {
+        string source = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Players",
+            "PlayerManagementViewModel.cs"));
+
+        Assert.Contains("if (IsServerOnline && UsesJavaNativePlayerData)", source);
+        Assert.DoesNotContain("L.F(\"data get entity", source);
+        Assert.DoesNotContain("L.F(\"gamemode", source);
+        Assert.DoesNotContain("L.F(\"kick ", source);
+    }
 }

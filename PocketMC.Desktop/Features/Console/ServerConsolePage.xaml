@@ -225,8 +225,148 @@
             <ui:TextBox x:Name="TxtCommand" Grid.Column="0" PlaceholderText="{loc:Tr 'Type a command...'}"
                         Margin="0,0,8,0"
                         IsEnabled="{Binding CanUseLiveServerControls}"
+                        TextChanged="TxtCommand_TextChanged"
+                        PreviewKeyDown="TxtCommand_PreviewKeyDown"
                         KeyDown="TxtCommand_KeyDown"
+                        LostKeyboardFocus="TxtCommand_LostKeyboardFocus"
                         AutomationProperties.Name="{loc:Tr 'Server console command input'}"/>
+
+            <Popup x:Name="CommandSuggestionsPopup"
+                   PlacementTarget="{Binding ElementName=TxtCommand}"
+                   Placement="Top"
+                   VerticalOffset="-6"
+                   StaysOpen="True"
+                   AllowsTransparency="True"
+                   PopupAnimation="Fade"
+                   IsOpen="False">
+                <Border Background="{DynamicResource ApplicationBackgroundBrush}"
+                        BorderBrush="{DynamicResource ControlElevationBorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Width="560"
+                        MaxWidth="{Binding ActualWidth, ElementName=TxtCommand}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Active Command Usage & Argument Hint Header -->
+                        <Border x:Name="CommandUsageHeader"
+                                Grid.Row="0"
+                                Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="0,0,0,1"
+                                CornerRadius="7,7,0,0"
+                                Padding="12,8"
+                                Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock x:Name="TxtCommandUsageSyntax"
+                                           FontFamily="Cascadia Mono, Consolas"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                           TextWrapping="Wrap"/>
+                                <TextBlock x:Name="TxtCommandUsageHint"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           Margin="0,2,0,0"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Suggestions List -->
+                        <ListBox x:Name="SuggestionsList"
+                                 Grid.Row="1"
+                                 MaxHeight="224"
+                                 Margin="6,5,6,5"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                 Focusable="False"
+                                 IsTextSearchEnabled="False">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="Margin" Value="0"/>
+                                    <Setter Property="Background" Value="Transparent"/>
+                                    <Setter Property="BorderThickness" Value="0"/>
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <EventSetter Event="PreviewMouseLeftButtonDown" Handler="SuggestionItem_PreviewMouseLeftButtonDown"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="RowBorder"
+                                                        Background="Transparent"
+                                                        CornerRadius="5"
+                                                        Padding="10,6"
+                                                        Margin="0,1,0,1"
+                                                        Cursor="Hand">
+                                                    <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding ComputedVerticalScrollBarVisibility, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" Value="Visible">
+                                                        <Setter TargetName="RowBorder" Property="Margin" Value="0,1,12,1"/>
+                                                    </DataTrigger>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource ControlFillColorSecondaryBrush}"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
+                                            <ui:SymbolIcon Symbol="Person16"
+                                                           FontSize="12"
+                                                           Margin="0,0,6,0"
+                                                           VerticalAlignment="Center"
+                                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}">
+                                                <ui:SymbolIcon.Style>
+                                                    <Style TargetType="ui:SymbolIcon">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding KindBadge}" Value="PLAYER">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ui:SymbolIcon.Style>
+                                            </ui:SymbolIcon>
+                                            <TextBlock Text="{Binding DisplayText}"
+                                                       FontFamily="Cascadia Mono, Consolas"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"
+                                                       VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Description}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   HorizontalAlignment="Right"
+                                                   VerticalAlignment="Center"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </Grid>
+                </Border>
+            </Popup>
             <ui:Button Grid.Column="1" Content="{loc:Tr 'Send'}" Appearance="Primary"
                        Icon="{ui:SymbolIcon Send24}" Click="BtnSend_Click" Cursor="Hand"
                        IsEnabled="{Binding CanUseLiveServerControls}"

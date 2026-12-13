@@ -269,6 +269,7 @@ namespace PocketMC.Desktop.Features.Setup
 
             // Notifications
             ToggleServerOnlineNotifications.IsChecked = _applicationState.Settings.EnableServerOnlineNotifications;
+            ToggleServerRebootNotifications.IsChecked = _applicationState.Settings.EnableServerRebootNotifications;
             ToggleAgentConnectNotifications.IsChecked = _applicationState.Settings.EnableAgentConnectNotifications;
             ToggleRemoteControlNotifications.IsChecked = _applicationState.Settings.EnableRemoteControlNotifications;
             ToggleAiSummaryNotifications.IsChecked = _applicationState.Settings.EnableAiSummaryNotifications;
@@ -2000,6 +2001,15 @@ namespace PocketMC.Desktop.Features.Setup
 
             var settings = _applicationState.Settings;
             settings.EnableServerOnlineNotifications = ToggleServerOnlineNotifications.IsChecked == true;
+            _settingsManager.Save(settings);
+        }
+
+        private void ToggleServerRebootNotifications_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_isInitializing) return;
+
+            var settings = _applicationState.Settings;
+            settings.EnableServerRebootNotifications = ToggleServerRebootNotifications.IsChecked == true;
             _settingsManager.Save(settings);
         }
 

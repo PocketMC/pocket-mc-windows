@@ -90,4 +90,25 @@ public sealed class AppSettingsPageStartupArchitectureTests
         Assert.Contains("CurseForgeKeyInput.Password = _applicationState.Settings.CurseForgeApiKey ?? \"\";", source);
         Assert.Contains("_applicationState.Settings.CurseForgeApiKey = CurseForgeKeyInput.Password.Trim();", source);
     }
+
+    [Fact]
+    public void XamlAndCodeBehind_DefineAndPersistServerRebootNotificationToggle()
+    {
+        string xaml = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Setup",
+            "AppSettingsPage.xaml"));
+        string source = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Setup",
+            "AppSettingsPage.xaml.cs"));
+
+        Assert.Contains("Server Reboot Notification", xaml);
+        Assert.Contains("x:Name=\"ToggleServerRebootNotifications\"", xaml);
+        Assert.Contains("ToggleServerRebootNotifications_Changed", xaml);
+        Assert.Contains("ToggleServerRebootNotifications.IsChecked = _applicationState.Settings.EnableServerRebootNotifications;", source);
+        Assert.Contains("settings.EnableServerRebootNotifications = ToggleServerRebootNotifications.IsChecked == true;", source);
+    }
 }

@@ -2,12 +2,13 @@ using PocketMC.Domain.Storage;
 using PocketMC.Desktop.Core.Interfaces;
 using PocketMC.Desktop.Localization;
 using System;
-using System.Diagnostics;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Linq;
 using System.Text;
-using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -16,6 +17,7 @@ using System.Windows.Threading;
 using Microsoft.Extensions.Logging;
 using Wpf.Ui.Controls;
 using PocketMC.Application.Interfaces;
+using PocketMC.Application.Services.Console;
 using PocketMC.Desktop.Features.Shell.Interfaces;
 using PocketMC.Domain.Models;
 using PocketMC.Application.Services.Instances;
@@ -89,6 +91,10 @@ namespace PocketMC.Desktop.Features.Console
         private readonly System.Collections.Generic.List<string> _commandHistory = new();
         private int _historyIndex = -1;
         private string _pendingCommandText = string.Empty;
+        private CommandAutocompleteResult _autocompleteResult = CommandAutocompleteResult.Empty;
+        private bool _suppressAutocomplete;
+        private bool _isBrowsingHistory;
+        private Window? _hostWindow;
 
         public string ServerName => _metadata.Name;
         private bool IsLiveProcess => _serverProcess != null &&
@@ -258,6 +264,14 @@ namespace PocketMC.Desktop.Features.Console
 
         private void ServerConsolePage_Loaded(object sender, RoutedEventArgs e)
         {
+            _hostWindow = Window.GetWindow(this);
+            if (_hostWindow != null)
+            {
+                _hostWindow.LocationChanged += HostWindow_MovedOrResized;
+                _hostWindow.SizeChanged += HostWindow_MovedOrResized;
+                _hostWindow.Deactivated += HostWindow_Deactivated;
+            }
+
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
                 LockShellScrollHost();
@@ -275,9 +289,20 @@ namespace PocketMC.Desktop.Features.Console
 
         private void ServerConsolePage_Unloaded(object sender, RoutedEventArgs e)
         {
+            CloseSuggestionsPopup();
+            if (_hostWindow != null)
+            {
+                _hostWindow.LocationChanged -= HostWindow_MovedOrResized;
+                _hostWindow.SizeChanged -= HostWindow_MovedOrResized;
+                _hostWindow.Deactivated -= HostWindow_Deactivated;
+                _hostWindow = null;
+            }
             UnlockShellScrollHost();
             DetachHandlers();
         }
+
+        private void HostWindow_MovedOrResized(object? sender, EventArgs e) => CloseSuggestionsPopup();
+        private void HostWindow_Deactivated(object? sender, EventArgs e) => CloseSuggestionsPopup();
 
 
 
@@ -313,6 +338,11 @@ namespace PocketMC.Desktop.Features.Console
                 if (state == ServerState.Starting)
                 {
                     CrashBanner.Visibility = Visibility.Collapsed;
+                }
+
+                if (state != ServerState.Online)
+                {
+                    CloseSuggestionsPopup();
                 }
             });
         }
@@ -608,12 +638,19 @@ namespace PocketMC.Desktop.Features.Console
 
         private void Page_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            // Escape to go back, or clear active command input if typed
+            // Escape to dismiss command suggestions, clear active command input, or go back
             if (e.Key == Key.Escape)
             {
+                if (CommandSuggestionsPopup.IsOpen)
+                {
+                    CloseSuggestionsPopup();
+                    e.Handled = true;
+                    return;
+                }
+
                 if (TxtCommand.IsFocused && !string.IsNullOrEmpty(TxtCommand.Text))
                 {
-                    TxtCommand.Text = string.Empty;
+                    SetCommandTextSafely(string.Empty);
                     e.Handled = true;
                     return;
                 }
@@ -665,6 +702,181 @@ namespace PocketMC.Desktop.Features.Console
             _ = PerformAIAnalysisAsync(selectedText);
         }
 
+        private void TxtCommand_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (_suppressAutocomplete) return;
+
+            _isBrowsingHistory = false;
+            _historyIndex = -1;
+            RefreshCommandSuggestions(includeAllWhenEmpty: false);
+        }
+
+        private void TxtCommand_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (!CanUseLiveServerControls) return;
+
+            if (e.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                _isBrowsingHistory = false;
+                RefreshCommandSuggestions(includeAllWhenEmpty: true);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Tab)
+            {
+                if (!CommandSuggestionsPopup.IsOpen && !string.IsNullOrWhiteSpace(TxtCommand.Text))
+                {
+                    RefreshCommandSuggestions(includeAllWhenEmpty: false);
+                }
+
+                if (_autocompleteResult.Suggestions.Count > 0)
+                {
+                    CommandSuggestionItem? selected = SuggestionsList.SelectedItem as CommandSuggestionItem
+                        ?? _autocompleteResult.Suggestions[0];
+                    ApplySelectedSuggestion(selected);
+                    e.Handled = true;
+                }
+                return;
+            }
+
+            if ((e.Key == Key.Up || e.Key == Key.Down) &&
+                CommandSuggestionsPopup.IsOpen &&
+                SuggestionsList.Items.Count > 0 &&
+                !_isBrowsingHistory)
+            {
+                int count = SuggestionsList.Items.Count;
+                int current = SuggestionsList.SelectedIndex;
+                int next = e.Key == Key.Down
+                    ? (current < 0 || current >= count - 1 ? 0 : current + 1)
+                    : (current <= 0 ? count - 1 : current - 1);
+
+                SuggestionsList.SelectedIndex = next;
+                SuggestionsList.ScrollIntoView(SuggestionsList.SelectedItem);
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Escape && CommandSuggestionsPopup.IsOpen)
+            {
+                CloseSuggestionsPopup();
+                e.Handled = true;
+            }
+        }
+
+        private void TxtCommand_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            if (e.NewFocus is DependencyObject target &&
+                (ReferenceEquals(target, SuggestionsList) || FindAncestor<ListBox>(target) == SuggestionsList))
+            {
+                return;
+            }
+
+            CloseSuggestionsPopup();
+        }
+
+        private void SuggestionItem_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is ListBoxItem { DataContext: CommandSuggestionItem item })
+            {
+                ApplySelectedSuggestion(item);
+                TxtCommand.Focus();
+                e.Handled = true;
+            }
+        }
+
+        private void RefreshCommandSuggestions(bool includeAllWhenEmpty)
+        {
+            if (!CanUseLiveServerControls)
+            {
+                CloseSuggestionsPopup();
+                return;
+            }
+
+            IReadOnlyList<string> players = _serverProcess?.OnlinePlayerNames ?? Array.Empty<string>();
+            _autocompleteResult = CommandAutocompleteService.GetSuggestions(
+                TxtCommand.Text,
+                _metadata.ServerType,
+                players,
+                includeAllWhenEmpty);
+
+            if (!_autocompleteResult.ShouldShowPopup)
+            {
+                CloseSuggestionsPopup();
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(_autocompleteResult.UsageSyntax))
+            {
+                TxtCommandUsageSyntax.Text = _autocompleteResult.UsageSyntax;
+                TxtCommandUsageHint.Text = _autocompleteResult.ActiveArgumentHint ?? _autocompleteResult.CommandDescription ?? string.Empty;
+                TxtCommandUsageHint.Visibility = string.IsNullOrWhiteSpace(TxtCommandUsageHint.Text) ? Visibility.Collapsed : Visibility.Visible;
+                CommandUsageHeader.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                CommandUsageHeader.Visibility = Visibility.Collapsed;
+            }
+
+            SuggestionsList.ItemsSource = _autocompleteResult.Suggestions;
+            if (_autocompleteResult.Suggestions.Count > 0)
+            {
+                SuggestionsList.Visibility = Visibility.Visible;
+                SuggestionsList.SelectedIndex = 0;
+                SuggestionsList.ScrollIntoView(_autocompleteResult.Suggestions[0]);
+            }
+            else
+            {
+                SuggestionsList.Visibility = Visibility.Collapsed;
+            }
+
+            CommandSuggestionsPopup.IsOpen = true;
+        }
+
+        private void ApplySelectedSuggestion(CommandSuggestionItem item)
+        {
+            (string newText, int caretIndex) = CommandAutocompleteService.ApplySuggestion(
+                TxtCommand.Text ?? string.Empty,
+                _autocompleteResult,
+                item);
+
+            _isBrowsingHistory = false;
+            _suppressAutocomplete = true;
+            try
+            {
+                TxtCommand.Text = newText;
+                TxtCommand.CaretIndex = Math.Clamp(caretIndex, 0, newText.Length);
+            }
+            finally
+            {
+                _suppressAutocomplete = false;
+            }
+
+            RefreshCommandSuggestions(includeAllWhenEmpty: false);
+        }
+
+        private void SetCommandTextSafely(string text)
+        {
+            _suppressAutocomplete = true;
+            try
+            {
+                TxtCommand.Text = text;
+                TxtCommand.CaretIndex = text.Length;
+            }
+            finally
+            {
+                _suppressAutocomplete = false;
+            }
+        }
+
+        private void CloseSuggestionsPopup()
+        {
+            if (CommandSuggestionsPopup != null && CommandSuggestionsPopup.IsOpen)
+            {
+                CommandSuggestionsPopup.IsOpen = false;
+            }
+        }
+
         private async void TxtCommand_KeyDown(object sender, KeyEventArgs e)
         {
             if (e.Key == Key.Enter)
@@ -676,9 +888,16 @@ namespace PocketMC.Desktop.Features.Console
 
             if (e.Key == Key.Escape)
             {
+                if (CommandSuggestionsPopup.IsOpen)
+                {
+                    CloseSuggestionsPopup();
+                    e.Handled = true;
+                    return;
+                }
+
                 if (!string.IsNullOrEmpty(TxtCommand.Text))
                 {
-                    TxtCommand.Text = string.Empty;
+                    SetCommandTextSafely(string.Empty);
                 }
                 else
                 {
@@ -709,18 +928,13 @@ namespace PocketMC.Desktop.Features.Console
                         _historyIndex = -1;
                 }
 
-                if (_historyIndex == -1)
-                    TxtCommand.Text = _pendingCommandText;
-                else
-                    TxtCommand.Text = _commandHistory[_commandHistory.Count - 1 - _historyIndex];
+                _isBrowsingHistory = _historyIndex >= 0;
+                CloseSuggestionsPopup();
 
-                // Set caret to end
-                if (TxtCommand.Text != null)
-                {
-                    // ui:AutoSuggestBox doesn't always have a CaretIndex directly depending on the version
-                    // but often its internal TextBox is accessible or it behaves like a text box.
-                    // If TxtCommand.Text isn't null, WPF usually moves caret to start/end on programmatic change.
-                }
+                string nextText = _historyIndex == -1
+                    ? _pendingCommandText
+                    : _commandHistory[_commandHistory.Count - 1 - _historyIndex];
+                SetCommandTextSafely(nextText);
 
                 e.Handled = true;
             }
@@ -788,10 +1002,12 @@ namespace PocketMC.Desktop.Features.Console
                 _commandHistory.Add(command);
 
             _historyIndex = -1;
+            _isBrowsingHistory = false;
+            CloseSuggestionsPopup();
 
             // Echo the command in the log
             Logs.Add(new LogLine { Text = $"> {command}", TextColor = Brushes.CornflowerBlue });
-            TxtCommand.Text = string.Empty;
+            SetCommandTextSafely(string.Empty);
 
             try
             {
@@ -889,7 +1105,14 @@ namespace PocketMC.Desktop.Features.Console
 
         private void OnOnlinePlayersUpdated(System.Collections.Generic.IReadOnlyList<string> names, DateTime updatedAtUtc)
         {
-            Dispatcher.InvokeAsync(() => OnPropertyChanged(nameof(PlayerStatus)));
+            Dispatcher.InvokeAsync(() =>
+            {
+                OnPropertyChanged(nameof(PlayerStatus));
+                if (CommandSuggestionsPopup.IsOpen)
+                {
+                    RefreshCommandSuggestions(includeAllWhenEmpty: false);
+                }
+            });
         }
 
         private static bool LineMayAffectPlayerStatus(string line)
@@ -1176,8 +1399,11 @@ Logs:
                     proc.PriorityClass = ProcessPriorityClass.High;
 
                     // Best effort: trigger Java GC via console command
-                    await _serverProcess.WriteInputAsync("gc");
-                    await _serverProcess.WriteInputAsync("spark gc"); // if spark profiler is present
+                    if (_metadata.Compatibility.IsJavaEngine)
+                    {
+                        await _serverProcess.WriteInputAsync("gc");
+                        await _serverProcess.WriteInputAsync("spark gc"); // if spark profiler is present
+                    }
 
                     ResourceWarningBar.Title = L.T("Optimization Applied");
                     ResourceWarningBar.Message = L.T("Process priority set to High and GC sweep requested.");

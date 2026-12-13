@@ -33,6 +33,92 @@
                     </Trigger>
                 </Style.Triggers>
             </Style>
+
+            <!-- Static CardControl style without pointer-over or pressed hover effects -->
+            <Style TargetType="{x:Type ui:CardControl}">
+                <Setter Property="Background" Value="{DynamicResource CardBackground}" />
+                <Setter Property="Foreground" Value="{DynamicResource CardForeground}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Padding" Value="14,16,14,16" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Center" />
+                <Setter Property="FontSize" Value="{DynamicResource ControlContentThemeFontSize}" />
+                <Setter Property="FontWeight" Value="Normal" />
+                <Setter Property="CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
+                <Setter Property="Focusable" Value="False" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="SnapsToDevicePixels" Value="True" />
+                <Setter Property="OverridesDefaultStyle" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="{x:Type ui:CardControl}">
+                            <Border x:Name="ContentBorder"
+                                    Width="{TemplateBinding Width}"
+                                    MinWidth="{TemplateBinding MinWidth}"
+                                    Height="{TemplateBinding Height}"
+                                    MinHeight="{TemplateBinding MinHeight}"
+                                    Padding="{TemplateBinding Padding}"
+                                    HorizontalAlignment="{TemplateBinding HorizontalAlignment}"
+                                    VerticalAlignment="{TemplateBinding VerticalAlignment}"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}">
+                                <Grid HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ContentControl x:Name="ControlIcon"
+                                                    Grid.Column="0"
+                                                    Margin="0,0,14,0"
+                                                    VerticalAlignment="Center"
+                                                    Content="{TemplateBinding Icon}"
+                                                    Focusable="False"
+                                                    FontSize="24"
+                                                    Foreground="{TemplateBinding Foreground}"
+                                                    IsTabStop="False" />
+                                    <ContentPresenter x:Name="HeaderContentPresenter"
+                                                      Grid.Column="1"
+                                                      VerticalAlignment="Center"
+                                                      Content="{TemplateBinding Header}"
+                                                      TextElement.Foreground="{TemplateBinding Foreground}" />
+                                    <ContentPresenter x:Name="ContentPresenter"
+                                                      Grid.Column="2"
+                                                      Margin="14,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      Content="{TemplateBinding Content}"
+                                                      TextElement.Foreground="{TemplateBinding Foreground}" />
+                                </Grid>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False">
+                                    <Setter Property="Background" Value="{DynamicResource CardBackgroundDisabled}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource CardBorderBrushDisabled}" />
+                                    <Setter TargetName="ContentPresenter" Property="TextElement.Foreground" Value="{DynamicResource CardForegroundDisabled}" />
+                                    <Setter TargetName="HeaderContentPresenter" Property="TextElement.Foreground" Value="{DynamicResource CardForegroundDisabled}" />
+                                    <Setter TargetName="ControlIcon" Property="TextElement.Foreground" Value="{DynamicResource CardForegroundDisabled}" />
+                                </Trigger>
+                                <Trigger Property="Content" Value="{x:Null}">
+                                    <Setter TargetName="ContentPresenter" Property="Margin" Value="0" />
+                                </Trigger>
+                                <Trigger Property="Header" Value="{x:Null}">
+                                    <Setter TargetName="ControlIcon" Property="Margin" Value="0" />
+                                </Trigger>
+                                <Trigger Property="Icon" Value="{x:Null}">
+                                    <Setter TargetName="ControlIcon" Property="Margin" Value="0" />
+                                    <Setter TargetName="ControlIcon" Property="Visibility" Value="Collapsed" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

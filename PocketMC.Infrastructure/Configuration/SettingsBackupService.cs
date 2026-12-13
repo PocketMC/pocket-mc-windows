@@ -75,6 +75,7 @@ namespace PocketMC.Infrastructure.Configuration
                 package.Notifications = new NotificationsBackupData
                 {
                     EnableServerOnlineNotifications = settings.EnableServerOnlineNotifications,
+                    EnableServerRebootNotifications = settings.EnableServerRebootNotifications,
                     EnableAgentConnectNotifications = settings.EnableAgentConnectNotifications,
                     EnableRemoteControlNotifications = settings.EnableRemoteControlNotifications,
                     EnableAiSummaryNotifications = settings.EnableAiSummaryNotifications,
@@ -291,6 +292,7 @@ namespace PocketMC.Infrastructure.Configuration
             if (categoriesToRestore.IncludeNotifications && package.Notifications != null)
             {
                 targetSettings.EnableServerOnlineNotifications = package.Notifications.EnableServerOnlineNotifications;
+                targetSettings.EnableServerRebootNotifications = package.Notifications.EnableServerRebootNotifications;
                 targetSettings.EnableAgentConnectNotifications = package.Notifications.EnableAgentConnectNotifications;
                 targetSettings.EnableRemoteControlNotifications = package.Notifications.EnableRemoteControlNotifications;
                 targetSettings.EnableAiSummaryNotifications = package.Notifications.EnableAiSummaryNotifications;
