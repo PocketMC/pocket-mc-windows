@@ -79,6 +79,82 @@ public sealed class AccentColorSettingsTests : IDisposable
         Assert.Equal("#008B00", settings.CustomAccentColor);
     }
 
+    [Fact]
+    public void TryParseWindowsAccentPaletteBytes_ReadsLight2ForDarkThemeAndDarkForLightTheme()
+    {
+        // Mirrors Windows 11 Registry AccentPalette slots:
+        // [0]=Light3, [1]=Light2 (#D0B3DB), [2]=Light1, [3]=Accent, [4]=Dark1, [5]=Dark2, [6]=Dark3, [7]=Extra
+        byte[] raw =
+        [
+            0xEB, 0xD4, 0xF0, 0x00,
+            0xD0, 0xB3, 0xDB, 0x00,
+            0xA0, 0x79, 0xB7, 0x00,
+            0x8E, 0x63, 0xA9, 0x00,
+            0x75, 0x4D, 0x8E, 0x00,
+            0x55, 0x32, 0x6C, 0x00,
+            0x30, 0x12, 0x45, 0x00,
+            0x88, 0x17, 0x98, 0x00
+        ];
+
+        bool parsed = AccentColorService.TryParseWindowsAccentPaletteBytes(raw, out WindowsAccentPalette palette);
+
+        Assert.True(parsed);
+        Assert.Equal(Color.FromRgb(0xD0, 0xB3, 0xDB), palette.Light2);
+        Assert.Equal(Color.FromRgb(0x8E, 0x63, 0xA9), palette.Accent);
+        Assert.Equal(Color.FromRgb(0xD0, 0xB3, 0xDB), AccentColorService.ResolveSystemPrimaryFill(palette, Wpf.Ui.Appearance.ApplicationTheme.Dark));
+        Assert.Equal(Color.FromRgb(0x8E, 0x63, 0xA9), AccentColorService.ResolveSystemPrimaryFill(palette, Wpf.Ui.Appearance.ApplicationTheme.Light));
+    }
+
+    [Theory]
+    [InlineData(0xD0, 0xB3, 0xDB, 0x00, 0x00, 0x00)] // Light lavender uses crisp black text
+    [InlineData(0x00, 0x8B, 0x00, 0xFF, 0xFF, 0xFF)] // PocketMC Green uses crisp white text
+    [InlineData(0x74, 0x4D, 0xA9, 0xFF, 0xFF, 0xFF)] // Purple uses crisp white text
+    [InlineData(0x00, 0x3E, 0x92, 0xFF, 0xFF, 0xFF)] // Dark Blue uses crisp white text
+    public void GetContrastForeground_MatchesWcagContrast(
+        byte bgR, byte bgG, byte bgB,
+        byte fgR, byte fgG, byte fgB)
+    {
+        Color foreground = AccentColorService.GetContrastForeground(Color.FromRgb(bgR, bgG, bgB));
+        Assert.Equal(Color.FromRgb(fgR, fgG, fgB), foreground);
+    }
+
+    [Fact]
+    public void ApplyCustomAccent_PopulatesAllControlAndButtonBrushesWithReadableForeground()
+    {
+        Exception? threadException = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = System.Windows.Application.Current ?? new System.Windows.Application();
+                var appState = new PocketMC.Application.Services.Shell.ApplicationState();
+                appState.Settings.WindowBackdrop = "FakeMica";
+                appState.Settings.AccentColorMode = AccentColorService.CustomMode;
+                appState.Settings.CustomAccentColor = "#744DA9";
+
+                using var service = new AccentColorService(appState);
+                service.ApplyCustomAccent(Color.FromRgb(0x74, 0x4D, 0xA9));
+
+                Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["AccentButtonForeground"]).Color);
+                Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["TextOnAccentFillColorPrimaryBrush"]).Color);
+                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["AccentButtonBackground"]).Color);
+                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SystemAccentColorPrimaryBrush"]).Color);
+                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["NavigationViewSelectionIndicatorForeground"]).Color);
+                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["ToggleSwitchFillOn"]).Color);
+                Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SliderThumbBackground"]).Color);
+            }
+            catch (Exception ex)
+            {
+                threadException = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(threadException);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))

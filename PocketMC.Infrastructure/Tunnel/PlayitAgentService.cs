@@ -177,8 +177,9 @@ namespace PocketMC.Infrastructure.Tunnel
             _stateMachine.TransitionTo(PlayitAgentState.Starting);
 
             string logPath = Path.Combine(_applicationState.GetRequiredAppRootPath(), "tunnel", "playit-agent.log");
-            // ArgumentList passes the toml path as one intact argv entry; no manual quoting.
-            _processManager.Start(playitPath, logPath, "--secret-path", tomlPath);
+            string socketPath = $@"\\.\pipe\pocketmc-playit-{Environment.ProcessId}";
+            // ArgumentList passes each option and path intact; isolating socket_path avoids colliding with external Playit services.
+            _processManager.Start(playitPath, logPath, "--secret-path", tomlPath, "--socket-path", socketPath);
             string startMsg = $"INFO: playit.exe started (PID: {_processManager.ProcessId})";
             _processManager.Log(startMsg);
             AppendLog($"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}] {startMsg}");

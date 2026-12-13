@@ -150,10 +150,10 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="{loc:Tr 'qwen2.5:7b'}" FontSize="14" FontWeight="SemiBold"/>
-                                        <TextBlock Text="{loc:Tr 'Balanced, ~4.7 GB'}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock Text="{loc:Tr 'qwen3:8b'}" FontSize="14" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{loc:Tr 'Balanced, ~5.2 GB'}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"/>
                                     </StackPanel>
-                                    <ui:Button Grid.Column="1" Content="{loc:Tr 'Download'}" VerticalAlignment="Center" Click="DownloadRecommended_Click" Tag="qwen2.5:7b"/>
+                                    <ui:Button Grid.Column="1" Content="{loc:Tr 'Download'}" VerticalAlignment="Center" Click="DownloadRecommended_Click" Tag="qwen3:8b"/>
                                 </Grid>
                             </ui:Card>
 
@@ -192,10 +192,10 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0">
-                                        <TextBlock Text="{loc:Tr 'mistral:7b'}" FontSize="14" FontWeight="SemiBold"/>
-                                        <TextBlock Text="{loc:Tr 'Balanced, ~4.1 GB'}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"/>
+                                        <TextBlock Text="{loc:Tr 'gemma4:12b'}" FontSize="14" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{loc:Tr 'Multimodal, ~7.7 GB'}" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0"/>
                                     </StackPanel>
-                                    <ui:Button Grid.Column="1" Content="{loc:Tr 'Download'}" VerticalAlignment="Center" Click="DownloadRecommended_Click" Tag="mistral:7b"/>
+                                    <ui:Button Grid.Column="1" Content="{loc:Tr 'Download'}" VerticalAlignment="Center" Click="DownloadRecommended_Click" Tag="gemma4:12b"/>
                                 </Grid>
                             </ui:Card>
 

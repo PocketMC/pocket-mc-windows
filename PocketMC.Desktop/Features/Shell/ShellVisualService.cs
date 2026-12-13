@@ -59,7 +59,8 @@ namespace PocketMC.Desktop.Features.Shell
 
             try
             {
-                ApplyDwmDarkMode(window);
+                bool isLightMode = IsLightThemeConfigured();
+                ApplyDwmDarkMode(window, isLightMode);
 
                 string backdrop = _applicationState.Settings.WindowBackdrop ?? "Acrylic";
 
@@ -169,10 +170,41 @@ namespace PocketMC.Desktop.Features.Shell
 
                 // Synchronously re-apply the accent color so it overrides the default theme brushes immediately
                 _accentColorService.ApplyCurrentAccent();
+
+                ApplyDwmDarkMode(window, explicitLightMode);
+                RefreshOpenDialogsTheme(window, explicitLightMode);
             }
             catch
             {
                 // Visual polish should never block startup or server control.
+            }
+        }
+
+        public void ClearWallpaperCache() => _wallpaperMicaService.ClearCachedBitmap();
+
+        private bool IsLightThemeConfigured() =>
+            string.Equals(_applicationState.Settings.WindowBackdrop, "Light", StringComparison.OrdinalIgnoreCase);
+
+        private void RefreshOpenDialogsTheme(FluentWindow mainWindow, bool isLightMode)
+        {
+            var windows = System.Windows.Application.Current?.Windows;
+            if (windows is null) return;
+
+            foreach (Window openWindow in windows)
+            {
+                if (ReferenceEquals(openWindow, mainWindow) || openWindow is SplashWindow)
+                {
+                    continue;
+                }
+
+                if (openWindow is FluentWindow dialog)
+                {
+                    ApplyThemeToDialog(dialog);
+                }
+                else
+                {
+                    ApplyDwmDarkMode(openWindow, isLightMode);
+                }
             }
         }
 
@@ -246,7 +278,8 @@ namespace PocketMC.Desktop.Features.Shell
 
             try
             {
-                ApplyDwmDarkMode(dialog);
+                bool isLightMode = IsLightThemeConfigured();
+                ApplyDwmDarkMode(dialog, isLightMode);
 
                 // ApplyDwmDarkMode silently skips when the window is not loaded
                 // (no HWND yet). Hook SourceInitialized to apply it as soon as
@@ -254,7 +287,7 @@ namespace PocketMC.Desktop.Features.Shell
                 // border that would otherwise flash on every dialog.
                 if (!dialog.IsLoaded)
                 {
-                    dialog.SourceInitialized += (_, _) => ApplyDwmDarkMode(dialog);
+                    dialog.SourceInitialized += (_, _) => ApplyDwmDarkMode(dialog, IsLightThemeConfigured());
                 }
 
                 string backdrop = _applicationState.Settings.WindowBackdrop ?? "Acrylic";
@@ -291,7 +324,7 @@ namespace PocketMC.Desktop.Features.Shell
             }
         }
 
-        private static void ApplyDwmDarkMode(Window window)
+        private static void ApplyDwmDarkMode(Window window, bool isLightMode)
         {
             try
             {
@@ -300,7 +333,7 @@ namespace PocketMC.Desktop.Features.Shell
                 var helper = new WindowInteropHelper(window);
                 if (helper.Handle == IntPtr.Zero) return;
 
-                int isDark = 1;
+                int isDark = isLightMode ? 0 : 1;
                 int size = sizeof(int);
                 DwmSetWindowAttribute(helper.Handle, DwmUseImmersiveDarkMode, ref isDark, size);
                 DwmSetWindowAttribute(helper.Handle, DwmUseImmersiveDarkModeBefore20H1, ref isDark, size);

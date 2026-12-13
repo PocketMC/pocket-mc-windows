@@ -1310,11 +1310,10 @@ namespace PocketMC.Desktop.Features.Settings
 
             if (!hasActionableOrBlocking) return;
 
-            var ownerWindow = System.Windows.Application.Current?.MainWindow;
             var confVm = new DependencyConfirmationViewModel(resolved);
             var confWindow = new DependencyConfirmationWindow(confVm)
             {
-                Owner = ownerWindow
+                Owner = GetActiveOwnerWindow()
             };
             if (confWindow.ShowDialogWithResult() != true) return;
 
@@ -1327,7 +1326,7 @@ namespace PocketMC.Desktop.Features.Settings
 
             var installDialog = new AddonInstallDialogWindow
             {
-                Owner = ownerWindow
+                Owner = GetActiveOwnerWindow()
             };
             installDialog.SetItems(itemsToInstall);
             installDialog.InstallAction = async (row, progress, ct) =>
@@ -1350,6 +1349,14 @@ namespace PocketMC.Desktop.Features.Settings
                 }
             };
             installDialog.ShowDialog();
+        }
+
+        private static System.Windows.Window? GetActiveOwnerWindow()
+        {
+            var win = System.Windows.Application.Current?.MainWindow;
+            return win != null && win.IsLoaded && win.IsVisible && System.Windows.PresentationSource.FromVisual(win) != null
+                ? win
+                : null;
         }
 
         private async Task TryLinkModrinthByHashAsync(string filePath)

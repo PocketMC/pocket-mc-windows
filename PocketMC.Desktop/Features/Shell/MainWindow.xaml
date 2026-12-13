@@ -156,7 +156,7 @@
                                 <!-- Context for detail pages like Console -->
                                 <Border x:Name="TitleBarContextBorder"
                                         Grid.Column="1"
-                                        Background="#12FFFFFF"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}"
                                         CornerRadius="4"
                                         Height="24"
                                         Padding="10,0"
@@ -187,7 +187,7 @@
                                 <!-- Global resource health pill -->
                                 <Border x:Name="GlobalHealthBorder"
                                         Grid.Column="2"
-                                        Background="#18FFFFFF"
+                                        Background="{DynamicResource ControlFillColorSecondaryBrush}"
                                         CornerRadius="4"
                                         Height="24"
                                         Padding="10,0"

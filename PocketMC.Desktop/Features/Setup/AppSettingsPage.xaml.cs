@@ -162,6 +162,7 @@ namespace PocketMC.Desktop.Features.Setup
                 LoadSettingsIntoUI();
 
                 _healthMonitor.HealthChanged += UpdateDependencyHealth;
+                _accentColorService.AccentChanged += OnServiceAccentChanged;
                 UpdateDependencyHealth();
 
                 IsLoading = false;
@@ -444,6 +445,18 @@ namespace PocketMC.Desktop.Features.Setup
             _blurDebounceTimer?.Stop();
             ScrollViewerHelper.DisableMouseWheelScrolling(this);
             _healthMonitor.HealthChanged -= UpdateDependencyHealth;
+            _accentColorService.AccentChanged -= OnServiceAccentChanged;
+        }
+
+        private void OnServiceAccentChanged(Color color)
+        {
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(() => OnServiceAccentChanged(color));
+                return;
+            }
+
+            UpdateAccentPreview(color);
         }
 
         // Remote Control UI logic has been moved to RemoteControlSettingsViewModel.
@@ -656,6 +669,10 @@ namespace PocketMC.Desktop.Features.Setup
                     mainWin.ApplyTheme(); // Apply global resources
                     mainWin.RequestMicaUpdate(); // Apply backdrop layer
                 }
+
+                UpdateAccentSelection(AccentColorService.IsCustomMode(settings.AccentColorMode)
+                    ? GetCurrentCustomAccentHex()
+                    : null);
             }
         }
 
@@ -729,10 +746,6 @@ namespace PocketMC.Desktop.Features.Setup
                 _settingsManager.Save(settings);
 
                 _accentColorService.ApplyCustomAccent(color);
-                if (System.Windows.Application.Current.MainWindow is MainWindow mainWindow)
-                {
-                    mainWindow.ApplyTheme();
-                }
 
                 UpdateAccentPreview(color);
                 UpdateAccentSelection(normalizedHex);
@@ -748,10 +761,6 @@ namespace PocketMC.Desktop.Features.Setup
                 _settingsManager.Save(settings);
 
                 _accentColorService.ApplySystemAccent();
-                if (System.Windows.Application.Current.MainWindow is MainWindow mainWindow)
-                {
-                    mainWindow.ApplyTheme();
-                }
 
                 UpdateAccentPreview(_accentColorService.GetCurrentAccentColor());
                 UpdateAccentSelection(null);
@@ -816,10 +825,6 @@ namespace PocketMC.Desktop.Features.Setup
             _isInitializing = wasInitializing;
 
             _accentColorService.ApplyCustomAccent(color);
-            if (System.Windows.Application.Current.MainWindow is MainWindow mainWindow)
-            {
-                mainWindow.ApplyTheme();
-            }
 
             UpdateCustomAccentPanelVisibility();
             UpdateAccentPreview(color);
@@ -864,6 +869,14 @@ namespace PocketMC.Desktop.Features.Setup
         {
             if (ColorSwatchPanel == null) return;
 
+            bool isLightTheme = string.Equals(_applicationState.Settings.WindowBackdrop, "Light", StringComparison.OrdinalIgnoreCase);
+            Color selectedBorderColor = isLightTheme
+                ? Color.FromArgb(0xD9, 0x1A, 0x1A, 0x1A)
+                : Colors.White;
+            Color unselectedBorderColor = isLightTheme
+                ? Color.FromArgb(0x45, 0x00, 0x00, 0x00)
+                : Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF);
+
             foreach (UIElement child in ColorSwatchPanel.Children)
             {
                 if (child is not Border swatch) continue;
@@ -872,8 +885,8 @@ namespace PocketMC.Desktop.Features.Setup
                                   string.Equals(swatch.Tag as string, selectedHex, StringComparison.OrdinalIgnoreCase);
                 swatch.BorderThickness = isSelected ? new Thickness(2) : new Thickness(1);
                 swatch.BorderBrush = isSelected
-                    ? CreateAccentBrush(Colors.White)
-                    : CreateAccentBrush(Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF));
+                    ? CreateAccentBrush(selectedBorderColor)
+                    : CreateAccentBrush(unselectedBorderColor);
             }
         }
 
@@ -1608,61 +1621,58 @@ namespace PocketMC.Desktop.Features.Setup
             switch (provider)
             {
                 case AiProviderType.Gemini:
-                    // Latest (3.x generation)
+                    // Gemini 4 (latest frontier reasoning & agentic)
+                    list.Add(new AiModelInfo("gemini-4-carbon"));
+                    list.Add(new AiModelInfo("gemini-4-neon"));
+                    list.Add(new AiModelInfo("gemini-4-hydrogen"));
+                    // Gemini 3.x (Flash & Flash-Lite)
                     list.Add(new AiModelInfo("gemini-3.8-flash"));
-                    list.Add(new AiModelInfo("gemini-3.7-flash"));
-                    list.Add(new AiModelInfo("gemini-3.6-flash"));
-                    list.Add(new AiModelInfo("gemini-3.5-flash"));
                     list.Add(new AiModelInfo("gemini-3.5-flash-lite"));
                     break;
                 case AiProviderType.OpenAI:
-                    // GPT-5.6 family (latest flagship)
+                    // GPT-6 family (latest)
+                    list.Add(new AiModelInfo("gpt-6.3-astra"));
+                    list.Add(new AiModelInfo("gpt-6.2-sol"));
+                    list.Add(new AiModelInfo("gpt-6.1-terra"));
+                    list.Add(new AiModelInfo("gpt-6-luna"));
+                    // GPT-5.6 generation
                     list.Add(new AiModelInfo("gpt-5.6-sol"));
                     list.Add(new AiModelInfo("gpt-5.6-terra"));
                     list.Add(new AiModelInfo("gpt-5.6-luna"));
-                    // GPT-5.5 / 5.4
-                    list.Add(new AiModelInfo("gpt-5.5"));
-                    list.Add(new AiModelInfo("gpt-5.4"));
-                    // Reasoning (o-series)
-                    list.Add(new AiModelInfo("o3-pro"));
-                    list.Add(new AiModelInfo("o3"));
-                    // Legacy (still accessible)
-                    list.Add(new AiModelInfo("gpt-4o"));
+                    // Legacy
                     list.Add(new AiModelInfo("gpt-4o-mini"));
                     break;
                 case AiProviderType.Claude:
-                    // Claude 5 generation (latest)
-                    list.Add(new AiModelInfo("claude-fable-5-1"));
-                    list.Add(new AiModelInfo("claude-opus-5"));
-                    list.Add(new AiModelInfo("claude-sonnet-5"));
-                    // Claude 4.x generation
-                    list.Add(new AiModelInfo("claude-sonnet-4"));
+                    // Claude 5.2 / 5.5 generation (latest)
+                    list.Add(new AiModelInfo("claude-fable-5-2"));
+                    list.Add(new AiModelInfo("claude-opus-5-5"));
+                    list.Add(new AiModelInfo("claude-sonnet-5-5"));
+                    list.Add(new AiModelInfo("claude-haiku-5-5"));
+                    // Active legacy 4.x generation
+                    list.Add(new AiModelInfo("claude-opus-4-8"));
+                    list.Add(new AiModelInfo("claude-sonnet-4-6"));
+                    list.Add(new AiModelInfo("claude-opus-4-6"));
                     list.Add(new AiModelInfo("claude-haiku-4-5-20251001"));
-                    // Legacy (still accessible)
-                    list.Add(new AiModelInfo("claude-3-7-sonnet-latest"));
-                    list.Add(new AiModelInfo("claude-3-5-sonnet-latest"));
-                    list.Add(new AiModelInfo("claude-3-5-haiku-latest"));
-                    list.Add(new AiModelInfo("claude-3-opus-latest"));
                     break;
                 case AiProviderType.Mistral:
                     list.Add(new AiModelInfo("mistral-large-latest"));
                     list.Add(new AiModelInfo("mistral-medium-latest"));
                     list.Add(new AiModelInfo("mistral-small-latest"));
-                    list.Add(new AiModelInfo("codestral-latest"));
-                    list.Add(new AiModelInfo("pixtral-large-latest"));
-                    list.Add(new AiModelInfo("mistral-ocr-latest"));
-                    list.Add(new AiModelInfo("open-mistral-nemo"));
+                    list.Add(new AiModelInfo("ministral-14b-latest"));
+                    list.Add(new AiModelInfo("ministral-8b-latest"));
+                    list.Add(new AiModelInfo("ministral-3b-latest"));
+                    list.Add(new AiModelInfo("devstral-latest"));
                     break;
                 case AiProviderType.Groq:
+                    // Self-serve Production & Preview chat models
+                    list.Add(new AiModelInfo("openai/gpt-oss-20b"));
+                    list.Add(new AiModelInfo("openai/gpt-oss-120b"));
+                    list.Add(new AiModelInfo("qwen/qwen3.8-27b"));
+                    // Enterprise Production & Preview chat models
                     list.Add(new AiModelInfo("llama-3.3-70b-versatile"));
                     list.Add(new AiModelInfo("llama-3.1-8b-instant"));
-                    list.Add(new AiModelInfo("openai/gpt-oss-120b"));
-                    list.Add(new AiModelInfo("openai/gpt-oss-20b"));
-                    list.Add(new AiModelInfo("qwen/qwen3.6-27b"));
-                    list.Add(new AiModelInfo("deepseek-r1-distill-llama-70b"));
-                    list.Add(new AiModelInfo("deepseek-r1-distill-qwen-32b"));
-                    list.Add(new AiModelInfo("gemma2-9b-it"));
-                    list.Add(new AiModelInfo("mixtral-8x7b-32768"));
+                    list.Add(new AiModelInfo("meta-models/muse-spark-open"));
+                    list.Add(new AiModelInfo("minimaxai/minimax-m2.7"));
                     break;
                 case AiProviderType.Ollama:
                     var isCloud = OllamaModeCombo?.SelectedIndex == 1 ||
@@ -1677,25 +1687,24 @@ namespace PocketMC.Desktop.Features.Setup
             return new System.Collections.Generic.List<AiModelInfo>
             {
                 new("deepseek-v4.1-flash"),
-                new("gpt-oss:20b"),
-                new("gpt-oss:120b"),
-                new("minimax-m2.7"),
-                new("minimax-m3"),
-                new("mistral-large-3:675b"),
-                new("nemotron-3-super"),
-                new("nemotron-3-ultra"),
-                new("nemotron-3-nano:30b"),
-                new("kimi-k2.7-code"),
-                new("kimi-k3"),
-                new("kimi-k2.6"),
-                new("glm-5.3"),
+                new("glm-5.4"),
                 new("glm-5.3-flash"),
-                new("glm-5.2"),
+                new("glm-5.3"),
+                new("kimi-k3.1-pro"),
+                new("kimi-k3"),
+                new("kimi-k2.7-code"),
+                new("minimax-m3.1-flash"),
+                new("minimax-m3"),
+                new("mimo-v2.6-pro"),
+                new("mimo-v2.6-flash"),
+                new("mistral-large-4"),
+                new("nemotron-3-ultra"),
+                new("nemotron-3-super"),
                 new("deepseek-v4-pro:0813"),
                 new("gemma4:31b"),
-                new("qwen2.5:cloud"),
-                new("llama3.3:cloud"),
-                new("deepseek-r1:cloud")
+                new("gpt-oss:120b"),
+                new("gpt-oss:20b"),
+                new("muse-spark-open")
             };
         }
 

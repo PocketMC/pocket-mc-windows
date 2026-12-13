@@ -364,11 +364,10 @@ namespace PocketMC.Desktop.Features.Settings
             string worldDir,
             bool reloadOnComplete = true)
         {
-            var ownerWindow = System.Windows.Application.Current?.MainWindow;
             var confVm = new DependencyConfirmationViewModel(resolved);
             var confWindow = new DependencyConfirmationWindow(confVm)
             {
-                Owner = ownerWindow
+                Owner = GetActiveOwnerWindow()
             };
             if (confWindow.ShowDialogWithResult() != true)
             {
@@ -392,7 +391,7 @@ namespace PocketMC.Desktop.Features.Settings
                 Title = L.T("Installing Data Packs"),
                 SummaryText = L.T("Please wait while the selected items are being installed."),
                 CompletionItemLabel = L.T("item(s)"),
-                Owner = ownerWindow
+                Owner = GetActiveOwnerWindow()
             };
             installDialog.SetItems(itemsToInstall);
             installDialog.InstallAction = async (row, progress, ct) =>
@@ -445,6 +444,14 @@ namespace PocketMC.Desktop.Features.Settings
             };
             installDialog.ShowDialog();
             return Task.FromResult(installDialog.AnyInstalled);
+        }
+
+        private static System.Windows.Window? GetActiveOwnerWindow()
+        {
+            var win = System.Windows.Application.Current?.MainWindow;
+            return win != null && win.IsLoaded && win.IsVisible && System.Windows.PresentationSource.FromVisual(win) != null
+                ? win
+                : null;
         }
 
         private void BrowseResourcePacks()

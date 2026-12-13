@@ -623,14 +623,27 @@ public class DownloaderService
                 await beforeReplace(cancellationToken);
             }
 
-            if (File.Exists(playitPath))
+            for (int attempt = 1; attempt <= 5; attempt++)
             {
-                File.Replace(stagedPath, playitPath, backupPath, ignoreMetadataErrors: true);
-                originalMovedToBackup = true;
-            }
-            else
-            {
-                File.Move(stagedPath, playitPath);
+                try
+                {
+                    if (File.Exists(playitPath))
+                    {
+                        File.SetAttributes(playitPath, FileAttributes.Normal);
+                        File.Replace(stagedPath, playitPath, backupPath, ignoreMetadataErrors: true);
+                        originalMovedToBackup = true;
+                    }
+                    else
+                    {
+                        File.Move(stagedPath, playitPath);
+                    }
+                    break;
+                }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException) && attempt < 5)
+                {
+                    _logger.LogDebug(ex, "Transient lock replacing Playit runtime (attempt {Attempt}/5); retrying.", attempt);
+                    await Task.Delay(150 * attempt, cancellationToken);
+                }
             }
 
             if (!await IsPlayitExecutableCompatibleAsync(playitPath, cancellationToken))

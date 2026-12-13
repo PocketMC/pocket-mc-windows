@@ -812,7 +812,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if (_playitAgentService.IsRunning) return;
             if (_playitAgentService.State == PlayitAgentState.Connected) return;
-            if (_playitAgentService.State is PlayitAgentState.AwaitingSetupCode or PlayitAgentState.ProvisioningAgent or PlayitAgentState.Starting) return;
+            if (_playitAgentService.State is PlayitAgentState.AwaitingSetupCode or PlayitAgentState.ProvisioningAgent or PlayitAgentState.Starting or PlayitAgentState.CheckingRuntime or PlayitAgentState.UpdatingRuntime) return;
             _playitAgentService.Start();
         }
 

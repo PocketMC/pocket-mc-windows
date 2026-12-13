@@ -112,16 +112,16 @@ namespace PocketMC.Desktop.Features.Intelligence
         private void UpdateRecommendedModelVisibility()
         {
             RecommendedLlamaCard.Visibility = IsRecommendedModelInstalled("llama3.2:3b") ? Visibility.Collapsed : Visibility.Visible;
-            RecommendedQwenCard.Visibility = IsRecommendedModelInstalled("qwen2.5:7b") ? Visibility.Collapsed : Visibility.Visible;
+            RecommendedQwenCard.Visibility = IsRecommendedModelInstalled("qwen3:8b") ? Visibility.Collapsed : Visibility.Visible;
             RecommendedDeepseekCard.Visibility = IsRecommendedModelInstalled("deepseek-r1:8b") ? Visibility.Collapsed : Visibility.Visible;
             RecommendedPhiCard.Visibility = IsRecommendedModelInstalled("phi4:14b") ? Visibility.Collapsed : Visibility.Visible;
-            RecommendedMistralCard.Visibility = IsRecommendedModelInstalled("mistral:7b") ? Visibility.Collapsed : Visibility.Visible;
+            RecommendedMistralCard.Visibility = IsRecommendedModelInstalled("gemma4:12b") ? Visibility.Collapsed : Visibility.Visible;
 
             bool hasRecommendedModels = !IsRecommendedModelInstalled("llama3.2:3b") ||
-                !IsRecommendedModelInstalled("qwen2.5:7b") ||
+                !IsRecommendedModelInstalled("qwen3:8b") ||
                 !IsRecommendedModelInstalled("deepseek-r1:8b") ||
                 !IsRecommendedModelInstalled("phi4:14b") ||
-                !IsRecommendedModelInstalled("mistral:7b");
+                !IsRecommendedModelInstalled("gemma4:12b");
             RecommendedModelsHeader.Visibility = hasRecommendedModels ? Visibility.Visible : Visibility.Collapsed;
             NoRecommendedModelsText.Visibility = hasRecommendedModels ? Visibility.Collapsed : Visibility.Visible;
         }

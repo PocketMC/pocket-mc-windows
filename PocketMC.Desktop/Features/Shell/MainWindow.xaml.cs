@@ -985,6 +985,9 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
     // ── Auto-hide taskbar & Multi-monitor Maximize Support ───────────────────────
 
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+    private const int SPI_SETDESKWALLPAPER = 0x0014;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     private const uint ABM_GETSTATE = 0x00000004;
     private const uint ABM_GETTASKBARPOS = 0x00000005;
@@ -1058,7 +1061,69 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
             WmGetMinMaxInfo(hwnd, lParam);
             handled = true;
         }
+        else if (msg == WM_DWMCOLORIZATIONCOLORCHANGED)
+        {
+            HandleSystemAccentMessage();
+        }
+        else if (msg == WM_SETTINGCHANGE)
+        {
+            string? area = lParam != IntPtr.Zero ? Marshal.PtrToStringAuto(lParam) : null;
+            if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleSystemAccentMessage();
+            }
+            else if (wParam == (IntPtr)SPI_SETDESKWALLPAPER ||
+                     string.Equals(area, "Wallpaper", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleDesktopWallpaperMessage();
+            }
+        }
         return IntPtr.Zero;
+    }
+
+    private void HandleSystemAccentMessage()
+    {
+        try
+        {
+            var appState = _serviceProvider.GetService<ApplicationState>();
+            if (appState != null && AccentColorService.IsCustomMode(appState.Settings.AccentColorMode))
+            {
+                return;
+            }
+
+            _serviceProvider.GetService<AccentColorService>()?.ApplyCurrentAccent();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to refresh system accent color.");
+        }
+    }
+
+    private void HandleDesktopWallpaperMessage()
+    {
+        try
+        {
+            var appState = _serviceProvider.GetService<ApplicationState>();
+            if (appState?.Settings is not AppSettings settings)
+            {
+                return;
+            }
+
+            if (string.Equals(settings.WindowBackdrop, "FakeMica", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(settings.CustomBackgroundImagePath))
+            {
+                if (_visualService is ShellVisualService concreteVisual)
+                {
+                    concreteVisual.ClearWallpaperCache();
+                }
+
+                _visualService.RequestMicaUpdate();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to refresh blurred desktop wallpaper.");
+        }
     }
 
     private static void WmGetMinMaxInfo(IntPtr hwnd, IntPtr lParam)
