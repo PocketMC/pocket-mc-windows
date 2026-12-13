@@ -478,6 +478,8 @@ public sealed class PortPreflightService
             LastPlayedAt = metadata.LastPlayedAt,
             MinRamMb = metadata.MinRamMb,
             MaxRamMb = metadata.MaxRamMb,
+            EnableAutomatedBackupRetention = metadata.EnableAutomatedBackupRetention,
+            ExcludeManualBackupsFromKeepLimit = metadata.ExcludeManualBackupsFromKeepLimit,
             BackupIntervalHours = metadata.BackupIntervalHours,
             MaxBackupsToKeep = metadata.MaxBackupsToKeep,
             LastBackupTime = metadata.LastBackupTime,

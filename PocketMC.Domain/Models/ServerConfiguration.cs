@@ -18,6 +18,8 @@ namespace PocketMC.Domain.Models
         public int ScheduledRebootIntervalHours { get; set; } = 24;
         public bool ScheduledRebootWarning { get; set; } = true;
         public int ScheduledRebootWarningSeconds { get; set; } = 60;
+        public bool EnableAutomatedBackupRetention { get; set; } = true;
+        public bool ExcludeManualBackupsFromKeepLimit { get; set; } = false;
         public int BackupIntervalHours { get; set; } = 0;
         public int MaxBackupsToKeep { get; set; } = 10;
 

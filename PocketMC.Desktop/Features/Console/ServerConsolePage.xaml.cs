@@ -1058,18 +1058,21 @@ namespace PocketMC.Desktop.Features.Console
 
             try
             {
-                var agentState = await _agentProvisioning.GetConnectionStateAsync();
-                if (agentState != PocketMC.Infrastructure.Tunnel.AgentConnectionState.Connected && agentState != PocketMC.Infrastructure.Tunnel.AgentConnectionState.Connecting)
+                if (_metadata.AutoCreatePlayitTunnel)
                 {
-                    var dialog = new PocketMC.Desktop.Features.Tunnel.PreStartAgentWarningWindow(_agentProvisioning)
+                    var agentState = await _agentProvisioning.GetConnectionStateAsync();
+                    if (agentState != PocketMC.Infrastructure.Tunnel.AgentConnectionState.Connected && agentState != PocketMC.Infrastructure.Tunnel.AgentConnectionState.Connecting)
                     {
-                        Owner = System.Windows.Application.Current.MainWindow
-                    };
-                    dialog.Show();
-                    var dialogResult = await dialog.WaitForResultAsync();
-                    if (!dialogResult)
-                    {
-                        return;
+                        var dialog = new PocketMC.Desktop.Features.Tunnel.PreStartAgentWarningWindow(_agentProvisioning)
+                        {
+                            Owner = System.Windows.Application.Current.MainWindow
+                        };
+                        dialog.Show();
+                        var dialogResult = await dialog.WaitForResultAsync();
+                        if (!dialogResult)
+                        {
+                            return;
+                        }
                     }
                 }
 

@@ -257,6 +257,91 @@ public sealed class InstanceCardViewModelTests
         Assert.Equal("192.168.1.155:25565", vm.LanAddressDisplayText);
     }
 
+    [Fact]
+    public async Task DashboardInstanceList_HidesHiddenInstancesByDefaultAndShowsWhenShowAllEnabled()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        var visibleMeta = workspace.CreateInstance("Active Survival", serverType: "Paper");
+        var hiddenMeta = workspace.CreateInstance("Archived Creative", serverType: "Vanilla");
+        hiddenMeta.IsHidden = true;
+        workspace.SaveMetadata(hiddenMeta);
+
+        var processManager = workspace.CreateServerProcessManager();
+        var probeService = workspace.CreatePortProbeService();
+        var leaseRegistry = workspace.CreatePortLeaseRegistry();
+        var recoveryService = workspace.CreatePortRecoveryService(probeService, leaseRegistry);
+        var lifecycleService = workspace.CreateServerLifecycleService(
+            processManager,
+            workspace.CreatePortPreflightService(processManager),
+            probeService,
+            leaseRegistry,
+            recoveryService);
+
+        var listVm = new DashboardInstanceListViewModel(
+            workspace.Registry,
+            processManager,
+            lifecycleService,
+            workspace.AppState,
+            new PocketMC.Infrastructure.Instances.GeyserDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()),
+            new PocketMC.Infrastructure.Networking.SimpleVoiceChatDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()));
+
+        await listVm.LoadInstancesAsync();
+
+        var onlyVisible = Assert.Single(listVm.Instances);
+        Assert.Equal(visibleMeta.Id, onlyVisible.Id);
+        Assert.Equal(1, listVm.HiddenCount);
+        Assert.Equal(Visibility.Visible, listVm.ShowAllFilterVisibility);
+        Assert.Equal("Show All (1 hidden)", listVm.ShowAllLabel);
+        Assert.False(listVm.HasNoInstances);
+        Assert.False(listVm.HasOnlyHiddenInstances);
+        Assert.NotNull(listVm.GetById(hiddenMeta.Id));
+
+        listVm.ShowAllInstances = true;
+
+        Assert.Equal(2, listVm.Instances.Count);
+        var hiddenCard = Assert.Single(listVm.Instances, c => c.Id == hiddenMeta.Id);
+        Assert.True(hiddenCard.IsHidden);
+        Assert.Equal("Unhide Instance", hiddenCard.HideActionText);
+    }
+
+    [Fact]
+    public async Task DashboardInstanceList_WhenAllInstancesHidden_SetsHasOnlyHiddenInstances()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        var hiddenMeta = workspace.CreateInstance("Unused Server", serverType: "Vanilla");
+        hiddenMeta.IsHidden = true;
+        workspace.SaveMetadata(hiddenMeta);
+
+        var processManager = workspace.CreateServerProcessManager();
+        var probeService = workspace.CreatePortProbeService();
+        var leaseRegistry = workspace.CreatePortLeaseRegistry();
+        var recoveryService = workspace.CreatePortRecoveryService(probeService, leaseRegistry);
+        var lifecycleService = workspace.CreateServerLifecycleService(
+            processManager,
+            workspace.CreatePortPreflightService(processManager),
+            probeService,
+            leaseRegistry,
+            recoveryService);
+
+        var listVm = new DashboardInstanceListViewModel(
+            workspace.Registry,
+            processManager,
+            lifecycleService,
+            workspace.AppState,
+            new PocketMC.Infrastructure.Instances.GeyserDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()),
+            new PocketMC.Infrastructure.Networking.SimpleVoiceChatDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()));
+
+        await listVm.LoadInstancesAsync();
+
+        Assert.Empty(listVm.Instances);
+        Assert.False(listVm.HasNoInstances);
+        Assert.True(listVm.HasOnlyHiddenInstances);
+
+        listVm.ShowAllInstances = true;
+        Assert.Single(listVm.Instances);
+        Assert.False(listVm.HasOnlyHiddenInstances);
+    }
+
     private static InstanceCardViewModel CreateViewModel(PortReliabilityTestWorkspace workspace, InstanceMetadata metadata)
     {
         var processManager = workspace.CreateServerProcessManager();

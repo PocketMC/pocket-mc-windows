@@ -416,7 +416,34 @@
                                                 </StackPanel>
                                             </Grid>
 
+                                            <Separator Margin="0,18,0,18" Opacity="0.15"/>
 
+                                            <!-- Playit.gg & Custom Tunnel Settings -->
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                                                    <TextBlock Text="{loc:Tr 'Automatic Playit.gg Tunnel Generation'}" Style="{StaticResource SettingsHeader}" Margin="0,0,0,4"/>
+                                                    <TextBlock Text="{loc:Tr 'Create Playit.gg tunnels automatically when this server starts. Turn off to assign a custom public address.'}"
+                                                               FontSize="12"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                               TextWrapping="Wrap"/>
+                                                </StackPanel>
+                                                <ui:ToggleSwitch Grid.Column="1"
+                                                                 IsChecked="{Binding General.AutoCreatePlayitTunnel, Mode=TwoWay}"
+                                                                 VerticalAlignment="Center"/>
+                                            </Grid>
+
+                                            <StackPanel Margin="0,16,0,0"
+                                                        Visibility="{Binding General.AutoCreatePlayitTunnel, Converter={StaticResource InvertedVisibilityConverter}}">
+                                                <TextBlock Text="{loc:Tr 'Custom Public Address (Optional)'}" Style="{StaticResource SettingsHeader}" Margin="0,0,0,4"/>
+                                                <TextBlock Text="{loc:Tr 'Shown on the Dashboard when set. Leave blank to use an existing Playit tunnel on this port or play LAN.'}"
+                                                           FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8" TextWrapping="Wrap"/>
+                                                <ui:TextBox Text="{Binding General.CustomTunnelAddress, UpdateSourceTrigger=PropertyChanged}"
+                                                            PlaceholderText="{loc:Tr 'e.g. play.example.com:25565'}"/>
+                                            </StackPanel>
 
                                         </StackPanel>
                                     </ui:CardExpander>
@@ -2613,20 +2640,50 @@
                                     </ui:Card>
 
                                     <!-- AUTOMATED DATA RETENTION CONFIG -->
-                                    <ui:CardControl Margin="0,0,0,16" Icon="{ui:SymbolIcon Timer24}">
-                                        <ui:CardControl.Header>
-                                            <StackPanel>
-                                                <TextBlock Text="{loc:Tr 'Automated Data Retention'}" FontSize="14" FontWeight="SemiBold"/>
-                                                <TextBlock Text="{loc:Tr 'Backup interval and maximum archives to keep'}" Style="{StaticResource SettingsSubtext}" Margin="0,2,0,0"/>
+                                    <ui:Card Padding="16,12" Margin="0,0,0,16">
+                                        <StackPanel>
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ui:SymbolIcon Grid.Column="0" Symbol="Timer24" FontSize="20" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                    <TextBlock Text="{loc:Tr 'Automated Data Retention'}" FontSize="14" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{loc:Tr 'Schedule automatic backups and limit how many archives are kept'}" Style="{StaticResource SettingsSubtext}" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                                <ui:ToggleSwitch Grid.Column="2"
+                                                                 IsChecked="{Binding Backups.EnableAutomatedBackupRetention, Mode=TwoWay}"
+                                                                 VerticalAlignment="Center"/>
+                                            </Grid>
+
+                                            <StackPanel Visibility="{Binding Backups.EnableAutomatedBackupRetention, Converter={StaticResource VisibleIfTrue}}" Margin="0,12,0,0">
+                                                <Separator Margin="0,0,0,12" Opacity="0.15"/>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                                        <ui:ToggleSwitch IsChecked="{Binding Backups.ExcludeManualBackupsFromKeepLimit, Mode=TwoWay}"
+                                                                         Content="{loc:Tr 'Exempt manual backups from keep limit'}"
+                                                                         Margin="0,0,0,4"/>
+                                                        <TextBlock Text="{loc:Tr 'Manual backups will not be deleted or counted toward the keep limit.'}"
+                                                                   Style="{StaticResource SettingsSubtext}"/>
+                                                    </StackPanel>
+
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                        <TextBlock Text="{loc:Tr 'Interval (Hours):'}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                        <ui:TextBox Text="{Binding Backups.BackupIntervalHours, Mode=TwoWay}" Width="80" ClearButtonEnabled="False" PlaceholderText="0" Margin="0,0,16,0"/>
+                                                        <TextBlock Text="{loc:Tr 'Keep limit:'}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                        <ui:TextBox Text="{Binding Backups.MaxBackupsToKeep, Mode=TwoWay}" Width="80" ClearButtonEnabled="False"/>
+                                                    </StackPanel>
+                                                </Grid>
                                             </StackPanel>
-                                        </ui:CardControl.Header>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <TextBlock Text="{loc:Tr 'Interval (Hours):'}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                            <ui:TextBox Text="{Binding Backups.BackupIntervalHours, Mode=TwoWay}" Width="80" ClearButtonEnabled="False" PlaceholderText="0" Margin="0,0,16,0"/>
-                                            <TextBlock Text="{loc:Tr 'Keep limit:'}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
-                                            <ui:TextBox Text="{Binding Backups.MaxBackupsToKeep, Mode=TwoWay}" Width="80" ClearButtonEnabled="False"/>
                                         </StackPanel>
-                                    </ui:CardControl>
+                                    </ui:Card>
 
                                     <ui:Card Padding="16,12" Margin="0,0,0,16"
                                              Visibility="{Binding CloudBackups.IsCloudBackupsEnabled, Converter={StaticResource VisibleIfTrue}}">

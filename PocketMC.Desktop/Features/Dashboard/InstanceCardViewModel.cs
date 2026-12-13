@@ -68,7 +68,9 @@ public class InstanceCardViewModel : INotifyPropertyChanged
         _localNetworkAddressService = localNetworkAddressService ?? new PocketMC.Infrastructure.Networking.LocalNetworkAddressService();
         _bedrockLocalPort = metadata.GeyserBedrockPort ?? 19132;
 
-        _tunnelAddress = appState.GetTunnelAddress(metadata.Id);
+        _tunnelAddress = !metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(metadata.CustomTunnelAddress)
+            ? metadata.CustomTunnelAddress.Trim()
+            : appState.GetTunnelAddress(metadata.Id);
         _numericTunnelAddress = appState.GetNumericTunnelAddress(metadata.Id);
         _bedrockTunnelAddress = appState.GetBedrockTunnelAddress(metadata.Id);
         _bedrockNumericTunnelAddress = appState.GetBedrockNumericTunnelAddress(metadata.Id);
@@ -94,6 +96,8 @@ public class InstanceCardViewModel : INotifyPropertyChanged
     public string Description => _metadata.Description;
     public bool IsPinned => _metadata.PinnedAt.HasValue;
     public string PinActionText => IsPinned ? L.T("Unpin Instance") : L.T("Pin Instance");
+    public bool IsHidden => _metadata.IsHidden;
+    public string HideActionText => IsHidden ? L.T("Unhide Instance") : L.T("Hide Instance");
     public bool IsOnline => _state == ServerState.Online;
     public bool IsRunning => _state == ServerState.Installing || _state == ServerState.SettingUp || _state == ServerState.Starting || _state == ServerState.Online || _state == ServerState.Stopping;
     public bool IsBusy => _state == ServerState.Installing || _state == ServerState.SettingUp || _state == ServerState.Starting || _state == ServerState.Stopping;
@@ -606,6 +610,8 @@ public class InstanceCardViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(Description));
         OnPropertyChanged(nameof(IsPinned));
         OnPropertyChanged(nameof(PinActionText));
+        OnPropertyChanged(nameof(IsHidden));
+        OnPropertyChanged(nameof(HideActionText));
         OnPropertyChanged(nameof(MinecraftVersion));
         OnPropertyChanged(nameof(ServerType));
         OnPropertyChanged(nameof(MaxPlayers));
@@ -629,6 +635,14 @@ public class InstanceCardViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(PrimaryPort));
         OnPropertyChanged(nameof(LanAddressDisplayText));
         OnPropertyChanged(nameof(BedrockIpDisplayText));
+
+        string? resolvedAddress = !newMeta.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(newMeta.CustomTunnelAddress)
+            ? newMeta.CustomTunnelAddress.Trim()
+            : _appState.GetTunnelAddress(newMeta.Id);
+        if (!string.Equals(_tunnelAddress, resolvedAddress, StringComparison.Ordinal))
+        {
+            TunnelAddress = resolvedAddress;
+        }
     }
 
     /// <summary>

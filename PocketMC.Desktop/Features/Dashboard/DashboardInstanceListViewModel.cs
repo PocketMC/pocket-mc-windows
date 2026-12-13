@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.Windows;
 using PocketMC.Desktop.Core.Mvvm;
+using PocketMC.Desktop.Localization;
 using PocketMC.Domain.Models;
 using PocketMC.Application.Services.Instances;
 using PocketMC.Infrastructure.Instances;
@@ -22,12 +25,46 @@ namespace PocketMC.Desktop.Features.Dashboard
         private readonly PocketMC.Application.Interfaces.Networking.ILocalNetworkAddressService _localNetworkAddressService;
 
         private bool _isLoading = true;
+        private bool _hasLoadedOnce;
+        private bool _showAllInstances;
+        private readonly List<InstanceCardViewModel> _allCards = new();
+
         public bool IsLoading
         {
             get => _isLoading;
-            private set => SetProperty(ref _isLoading, value);
+            private set
+            {
+                if (SetProperty(ref _isLoading, value))
+                {
+                    NotifyVisibilityProperties();
+                }
+            }
         }
 
+        public bool ShowAllInstances
+        {
+            get => _showAllInstances;
+            set
+            {
+                if (SetProperty(ref _showAllInstances, value))
+                {
+                    ApplyFilter();
+                }
+            }
+        }
+
+        public int TotalCount => _allCards.Count;
+        public int HiddenCount => _allCards.Count(c => c.IsHidden);
+        public bool HasHiddenInstances => HiddenCount > 0;
+        public Visibility ShowAllFilterVisibility => HasHiddenInstances || ShowAllInstances ? Visibility.Visible : Visibility.Collapsed;
+        public string ShowAllLabel => HiddenCount > 0 ? L.F("Show All ({0} hidden)", HiddenCount) : L.T("Show All");
+        public bool HasNoInstances => !IsLoading && _allCards.Count == 0;
+        public bool HasOnlyHiddenInstances => !IsLoading && _allCards.Count > 0 && Instances.Count == 0;
+        public string AllHiddenDescriptionText => HiddenCount == 1
+            ? L.T("1 server is currently hidden from the dashboard.")
+            : L.F("{0} servers are currently hidden from the dashboard.", HiddenCount);
+
+        public IReadOnlyList<InstanceCardViewModel> AllInstances => _allCards;
         public ObservableCollection<InstanceCardViewModel> Instances { get; } = new();
 
         public DashboardInstanceListViewModel(
@@ -56,7 +93,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                 return;
             }
 
-            if (Instances.Count == 0)
+            if (!_hasLoadedOnce && _allCards.Count == 0)
             {
                 IsLoading = true;
             }
@@ -93,13 +130,16 @@ namespace PocketMC.Desktop.Features.Dashboard
 
             if (metas.Count == 0)
             {
+                _allCards.Clear();
                 Instances.Clear();
+                _hasLoadedOnce = true;
                 IsLoading = false;
+                NotifyVisibilityProperties();
                 return;
             }
 
-            var existingVms = Instances.ToList();
-            var updatedVms = new System.Collections.Generic.List<InstanceCardViewModel>();
+            var existingVms = _allCards.ToList();
+            var updatedVms = new List<InstanceCardViewModel>();
 
             foreach (var meta in metas)
             {
@@ -122,18 +162,43 @@ namespace PocketMC.Desktop.Features.Dashboard
                 if (process != null) vm.UpdateState(process.State);
             }
 
-            // Sync Instances collection smoothly
-            bool hasChanged = Instances.Count != updatedVms.Count || !Instances.SequenceEqual(updatedVms);
+            _allCards.Clear();
+            _allCards.AddRange(updatedVms);
+
+            _hasLoadedOnce = true;
+            ApplyFilter();
+            IsLoading = false;
+        }
+
+        public void ApplyFilter()
+        {
+            var visibleVms = ShowAllInstances
+                ? _allCards
+                : _allCards.Where(vm => !vm.IsHidden).ToList();
+
+            bool hasChanged = Instances.Count != visibleVms.Count || !Instances.SequenceEqual(visibleVms);
             if (hasChanged)
             {
                 Instances.Clear();
-                foreach (var vm in updatedVms)
+                foreach (var vm in visibleVms)
                 {
                     Instances.Add(vm);
                 }
             }
 
-            IsLoading = false;
+            NotifyVisibilityProperties();
+        }
+
+        private void NotifyVisibilityProperties()
+        {
+            OnPropertyChanged(nameof(TotalCount));
+            OnPropertyChanged(nameof(HiddenCount));
+            OnPropertyChanged(nameof(HasHiddenInstances));
+            OnPropertyChanged(nameof(ShowAllFilterVisibility));
+            OnPropertyChanged(nameof(ShowAllLabel));
+            OnPropertyChanged(nameof(HasNoInstances));
+            OnPropertyChanged(nameof(HasOnlyHiddenInstances));
+            OnPropertyChanged(nameof(AllHiddenDescriptionText));
         }
 
         public void LoadInstances()
@@ -141,7 +206,7 @@ namespace PocketMC.Desktop.Features.Dashboard
             _ = LoadInstancesAsync();
         }
 
-        public InstanceCardViewModel? GetById(Guid id) => Instances.FirstOrDefault(i => i.Id == id);
+        public InstanceCardViewModel? GetById(Guid id) => _allCards.FirstOrDefault(i => i.Id == id) ?? Instances.FirstOrDefault(i => i.Id == id);
     }
 }
 

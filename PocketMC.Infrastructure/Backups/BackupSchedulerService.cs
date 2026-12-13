@@ -67,7 +67,7 @@ public class BackupSchedulerService : IDisposable
 
                 try
                 {
-                    if (meta.BackupIntervalHours <= 0) continue;
+                    if (!meta.EnableAutomatedBackupRetention || meta.BackupIntervalHours <= 0) continue;
 
                     var lastBackup = meta.LastBackupTime ?? DateTime.MinValue;
                     var nextDue = lastBackup.AddHours(meta.BackupIntervalHours);

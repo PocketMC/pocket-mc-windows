@@ -92,20 +92,23 @@ namespace PocketMC.Desktop.Features.Dashboard
                 vm.UpdateState(ServerState.SettingUp);
                 onStarted(vm);
 
-                var agentState = await _agentProvisioning.GetConnectionStateAsync();
-                if (agentState != AgentConnectionState.Connected && agentState != AgentConnectionState.Connecting)
+                if (vm.Metadata.AutoCreatePlayitTunnel)
                 {
-                    var dialog = new PreStartAgentWarningWindow(_agentProvisioning)
+                    var agentState = await _agentProvisioning.GetConnectionStateAsync();
+                    if (agentState != AgentConnectionState.Connected && agentState != AgentConnectionState.Connecting)
                     {
-                        Owner = System.Windows.Application.Current.MainWindow
-                    };
-                    dialog.Show();
-                    var dialogResult = await dialog.WaitForResultAsync();
-                    if (!dialogResult)
-                    {
-                        vm.UpdateState(ServerState.Stopped);
-                        onStarted(vm);
-                        return;
+                        var dialog = new PreStartAgentWarningWindow(_agentProvisioning)
+                        {
+                            Owner = System.Windows.Application.Current.MainWindow
+                        };
+                        dialog.Show();
+                        var dialogResult = await dialog.WaitForResultAsync();
+                        if (!dialogResult)
+                        {
+                            vm.UpdateState(ServerState.Stopped);
+                            onStarted(vm);
+                            return;
+                        }
                     }
                 }
 
@@ -271,20 +274,23 @@ namespace PocketMC.Desktop.Features.Dashboard
                 vm.UpdateState(ServerState.SettingUp);
                 onStarted(vm);
 
-                var agentState = await _agentProvisioning.GetConnectionStateAsync();
-                if (agentState != AgentConnectionState.Connected && agentState != AgentConnectionState.Connecting)
+                if (vm.Metadata.AutoCreatePlayitTunnel)
                 {
-                    var dialog = new PreStartAgentWarningWindow(_agentProvisioning)
+                    var agentState = await _agentProvisioning.GetConnectionStateAsync();
+                    if (agentState != AgentConnectionState.Connected && agentState != AgentConnectionState.Connecting)
                     {
-                        Owner = System.Windows.Application.Current.MainWindow
-                    };
-                    dialog.Show();
-                    var dialogResult = await dialog.WaitForResultAsync();
-                    if (!dialogResult)
-                    {
-                        vm.UpdateState(previousState);
-                        onStarted(vm);
-                        return;
+                        var dialog = new PreStartAgentWarningWindow(_agentProvisioning)
+                        {
+                            Owner = System.Windows.Application.Current.MainWindow
+                        };
+                        dialog.Show();
+                        var dialogResult = await dialog.WaitForResultAsync();
+                        if (!dialogResult)
+                        {
+                            vm.UpdateState(previousState);
+                            onStarted(vm);
+                            return;
+                        }
                     }
                 }
 
@@ -438,6 +444,18 @@ namespace PocketMC.Desktop.Features.Dashboard
             else
                 vm.Metadata.PinnedAt = DateTime.UtcNow;
                 
+            string? path = _registry.GetPath(vm.Id);
+            if (path != null)
+            {
+                _instanceManager.SaveMetadata(vm.Metadata, path);
+            }
+        }
+
+        public void ToggleHidden(InstanceCardViewModel vm)
+        {
+            vm.Metadata.IsHidden = !vm.Metadata.IsHidden;
+            vm.UpdateFromMetadata(vm.Metadata);
+
             string? path = _registry.GetPath(vm.Id);
             if (path != null)
             {

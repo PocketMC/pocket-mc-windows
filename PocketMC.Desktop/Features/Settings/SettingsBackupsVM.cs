@@ -27,6 +27,12 @@ namespace PocketMC.Desktop.Features.Settings
         private readonly Func<bool> _isRunningCheck;
         private readonly Action _markDirty;
 
+        private bool _enableAutomatedBackupRetention = true;
+        public bool EnableAutomatedBackupRetention { get => _enableAutomatedBackupRetention; set { if (SetProperty(ref _enableAutomatedBackupRetention, value)) _markDirty(); } }
+
+        private bool _excludeManualBackupsFromKeepLimit;
+        public bool ExcludeManualBackupsFromKeepLimit { get => _excludeManualBackupsFromKeepLimit; set { if (SetProperty(ref _excludeManualBackupsFromKeepLimit, value)) _markDirty(); } }
+
         private int _backupIntervalHours = 24;
         public int BackupIntervalHours { get => _backupIntervalHours; set { if (SetProperty(ref _backupIntervalHours, value)) _markDirty(); } }
 
@@ -114,6 +120,8 @@ namespace PocketMC.Desktop.Features.Settings
             _isRunningCheck = isRunningCheck;
             _markDirty = markDirty;
 
+            _enableAutomatedBackupRetention = metadata.EnableAutomatedBackupRetention;
+            _excludeManualBackupsFromKeepLimit = metadata.ExcludeManualBackupsFromKeepLimit;
             _backupIntervalHours = metadata.BackupIntervalHours;
             _maxBackupsToKeep = metadata.MaxBackupsToKeep;
             _customBackupDirectory = metadata.CustomBackupDirectory;
@@ -263,7 +271,7 @@ namespace PocketMC.Desktop.Features.Settings
             catch { /* Ignore drive info errors */ }
 
             // 3. Check for overdue scheduled backup
-            if (_metadata.BackupIntervalHours > 0 && _metadata.LastBackupTime.HasValue)
+            if (_metadata.EnableAutomatedBackupRetention && _metadata.BackupIntervalHours > 0 && _metadata.LastBackupTime.HasValue)
             {
                 var nextDue = _metadata.LastBackupTime.Value.AddHours(_metadata.BackupIntervalHours);
                 if (DateTime.UtcNow > nextDue.AddHours(1)) // 1 hour grace period
@@ -277,7 +285,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
 
             // 4. No backups exist warning
-            if (BackupList.Count == 0 && _metadata.BackupIntervalHours > 0)
+            if (BackupList.Count == 0 && _metadata.EnableAutomatedBackupRetention && _metadata.BackupIntervalHours > 0)
             {
                 warnings.Add("No backups found. Consider creating your first backup now.");
             }

@@ -75,6 +75,23 @@ public sealed class DashboardXamlArchitectureTests
         Assert.DoesNotContain("CardBackgroundPointerOver", cardControlStyle, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void DashboardPage_WiresHideInstanceAndShowAllToggle()
+    {
+        string xaml = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop",
+            "Features",
+            "Dashboard",
+            "DashboardPage.xaml"));
+
+        Assert.Contains("ShowAllInstances", xaml, StringComparison.Ordinal);
+        Assert.Contains("ShowAllFilterVisibility", xaml, StringComparison.Ordinal);
+        Assert.Contains("HasOnlyHiddenInstances", xaml, StringComparison.Ordinal);
+        Assert.Contains("ShowAllServersCommand", xaml, StringComparison.Ordinal);
+        Assert.Contains("ToggleHiddenCommand", xaml, StringComparison.Ordinal);
+        Assert.Contains("HideActionText", xaml, StringComparison.Ordinal);
+    }
+
     private static string ExtractMetadataSection(string xaml)
     {
         int start = xaml.LastIndexOf("<!-- Metadata -->", StringComparison.Ordinal);

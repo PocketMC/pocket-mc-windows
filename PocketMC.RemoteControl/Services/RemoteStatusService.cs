@@ -95,10 +95,16 @@ public sealed class RemoteStatusService
         int serverPort = metadata.ServerPort ?? (_geyserDetector.IsGeyserInstalled(_registry.GetPath(metadata.Id)) && metadata.GeyserBedrockPort.HasValue ? metadata.GeyserBedrockPort.Value : 25565);
         var serverIps = new List<ServerIpDto>();
 
-        string? tunnelIp = _applicationState.GetTunnelAddress(instanceId);
+        bool usesCustomAddress = !metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(metadata.CustomTunnelAddress);
+        string? tunnelIp = usesCustomAddress
+            ? metadata.CustomTunnelAddress!.Trim()
+            : _applicationState.GetTunnelAddress(instanceId);
         if (!string.IsNullOrWhiteSpace(tunnelIp))
         {
-            serverIps.Add(new ServerIpDto { Label = PocketMC.Application.Services.Players.CommandFormatter.IsBedrock(metadata.ServerType) ? "Primary (Playit)" : "Java (Playit)", Address = tunnelIp });
+            string label = usesCustomAddress
+                ? "Custom Address"
+                : (PocketMC.Application.Services.Players.CommandFormatter.IsBedrock(metadata.ServerType) ? "Primary (Playit)" : "Java (Playit)");
+            serverIps.Add(new ServerIpDto { Label = label, Address = tunnelIp });
         }
 
         string? bedrockTunnelIp = _applicationState.GetBedrockTunnelAddress(instanceId);

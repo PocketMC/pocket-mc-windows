@@ -166,7 +166,11 @@ async function api(path, options = {}) {
       const json = JSON.parse(text);
       if (json.error) msg = json.error;
     } catch {
-      if (text && (text.trim().startsWith("<") || text.includes("Cloudflare"))) {
+      if (response.status === 413) {
+        msg = "Upload exceeded the tunnel request size limit (100 MB per request on Cloudflare).";
+      } else if (response.status === 524 || response.status === 504) {
+        msg = "Upload timed out through the remote tunnel. Please retry.";
+      } else if (text && (text.trim().startsWith("<") || text.includes("Cloudflare"))) {
         msg = `Remote tunnel is offline (HTTP ${response.status})`;
       } else {
         msg = text || msg;
@@ -209,6 +213,14 @@ function formatFriendlyError(msg) {
   if (!msg) return "An unexpected error occurred.";
   const text = typeof msg === "string" ? msg : (msg.message || String(msg));
   const lower = text.toLowerCase();
+
+  if (lower.includes("413") || lower.includes("request size limit") || lower.includes("payload too large")) {
+    return "File request exceeded the 100 MB tunnel request limit.";
+  }
+
+  if (lower.includes("524") || lower.includes("timed out")) {
+    return "Request timed out through the remote tunnel. Please retry.";
+  }
 
   if (
     lower.includes("failed to fetch") ||
@@ -1707,17 +1719,20 @@ if (uploadFilesBtn && fileUploadInput) {
 async function uploadFilesList(files) {
   if (!files || files.length === 0 || !selectedInstanceId) return;
 
-  const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB Cloudflare Tunnel HTTP limit
+  const MAX_TOTAL_UPLOAD_SIZE = 500 * 1024 * 1024; // 500 MB server limit
+  const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MB chunks stay well under Cloudflare's 100 MB request cap
+  const DIRECT_UPLOAD_THRESHOLD = 16 * 1024 * 1024;
+
   for (let i = 0; i < files.length; i++) {
-    if (files[i].size > MAX_FILE_SIZE) {
-      showSnackbar(`"${files[i].name}" exceeds the 100 MB upload limit for Cloudflare Tunnels.`, "error");
+    if (files[i].size > MAX_TOTAL_UPLOAD_SIZE) {
+      showSnackbar(`"${files[i].name}" exceeds the 500 MB remote upload limit.`, "error");
       return;
     }
   }
 
-  // Prepend skeleton loader rows for each uploading file
   const container = document.getElementById("filesListContainer");
   const noMsg = document.getElementById("noFilesMsg");
+  const rowBadges = [];
   if (container) {
     if (noMsg) noMsg.hidden = true;
     for (let i = 0; i < files.length; i++) {
@@ -1731,7 +1746,7 @@ async function uploadFilesList(files) {
           </span>
           <div>
             <div class="file-name">${escapeHtml(file.name)}</div>
-            <div class="file-meta">Uploading &bull; ${formatFileSize(file.size / 1024)}</div>
+            <div class="file-meta">Queued &bull; ${formatFileSize(file.size / 1024)}</div>
           </div>
         </div>
         <div class="file-actions">
@@ -1741,22 +1756,63 @@ async function uploadFilesList(files) {
         </div>
       `;
       container.insertBefore(skeletonRow, container.firstChild);
+      rowBadges.push(skeletonRow.querySelector(".skeleton-badge"));
     }
   }
 
-  const formData = new FormData();
-  formData.append("path", currentFileDirectoryPath || "");
-  for (let i = 0; i < files.length; i++) {
-    formData.append("files", files[i]);
-  }
-
+  let uploadedCount = 0;
   try {
     showSnackbar(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}...`, "info");
-    const result = await api(`/api/instances/${selectedInstanceId}/files/upload`, {
-      method: "POST",
-      body: formData
-    });
-    showSnackbar(`Successfully uploaded ${result.uploaded || files.length} file(s).`, "success");
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const badge = rowBadges[i];
+
+      if (file.size <= DIRECT_UPLOAD_THRESHOLD) {
+        if (badge) badge.textContent = "Uploading...";
+        const formData = new FormData();
+        formData.append("path", currentFileDirectoryPath || "");
+        formData.append("files", file);
+        const result = await api(`/api/instances/${selectedInstanceId}/files/upload`, {
+          method: "POST",
+          body: formData
+        });
+        uploadedCount += Number(result.uploaded || 0);
+        if (badge) badge.textContent = "Done";
+      } else {
+        const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
+        const uploadId = (crypto?.randomUUID ? crypto.randomUUID().replace(/-/g, "") : `${Date.now().toString(16).padStart(16, "0")}${Math.random().toString(16).slice(2, 18).padEnd(16, "0")}`).slice(0, 32);
+
+        for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+          const start = chunkIndex * CHUNK_SIZE;
+          const end = Math.min(file.size, start + CHUNK_SIZE);
+          const pct = Math.round(((chunkIndex + 1) / totalChunks) * 100);
+          if (badge) badge.textContent = `${pct}%`;
+
+          const formData = new FormData();
+          formData.append("path", currentFileDirectoryPath || "");
+          formData.append("fileName", file.name);
+          formData.append("uploadId", uploadId);
+          formData.append("chunkIndex", String(chunkIndex));
+          formData.append("totalChunks", String(totalChunks));
+          formData.append("chunk", file.slice(start, end), file.name);
+
+          const res = await api(`/api/instances/${selectedInstanceId}/files/upload/chunk`, {
+            method: "POST",
+            body: formData
+          });
+          if (res.completed) {
+            uploadedCount += Number(res.uploaded || 1);
+          }
+        }
+        if (badge) badge.textContent = "Done";
+      }
+    }
+
+    if (uploadedCount > 0) {
+      showSnackbar(`Successfully uploaded ${uploadedCount} file(s).`, "success");
+    } else {
+      showSnackbar("No files were uploaded.", "error");
+    }
   } catch (err) {
     showSnackbar(`Upload failed: ${err.message}`, "error");
   } finally {

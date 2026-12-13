@@ -88,10 +88,25 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Margin="0,0,0,24" Orientation="Horizontal">
-            <ui:TextBlock FontTypography="Title" Text="{loc:Tr Instances}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,16,0" VerticalAlignment="Center"/>
-            <ui:Button Content="{loc:Tr New Instance}" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Command="{Binding DataContext.NewInstanceCommand, RelativeSource={RelativeSource AncestorType=Page}}" Cursor="Hand" VerticalAlignment="Center" Margin="0,6,0,0"/>
-        </StackPanel>
+        <Grid Grid.Row="0" Margin="0,0,0,24">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <ui:TextBlock FontTypography="Title" Text="{loc:Tr Instances}" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,16,0" VerticalAlignment="Center"/>
+                <ui:Button Content="{loc:Tr New Instance}" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Command="{Binding DataContext.NewInstanceCommand, RelativeSource={RelativeSource AncestorType=Page}}" Cursor="Hand" VerticalAlignment="Center" Margin="0,6,0,0"/>
+            </StackPanel>
+            <CheckBox Grid.Column="1"
+                      Content="{Binding ShowAllLabel}"
+                      IsChecked="{Binding ShowAllInstances, Mode=TwoWay}"
+                      Visibility="{Binding ShowAllFilterVisibility}"
+                      VerticalAlignment="Center"
+                      Margin="16,6,16,0"
+                      Cursor="Hand"
+                      ToolTip="{loc:Tr 'Show hidden server cards on the dashboard'}"
+                      AutomationProperties.Name="{loc:Tr 'Show all server instances including hidden ones'}"/>
+        </Grid>
 
         <ScrollViewer x:Name="DashboardScrollViewer"
                       Grid.Row="1"
@@ -163,26 +178,13 @@
                     </ItemsControl>
                 </Grid>
 
-                <!-- Empty State -->
+                <!-- Empty State (no instances created yet) -->
                 <Border HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,64" Padding="64,48"
                         Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
                         BorderThickness="1"
-                        CornerRadius="16">
-                    <Border.Style>
-                        <Style TargetType="Border">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding IsLoading}" Value="False"/>
-                                        <Condition Binding="{Binding Instances.Count}" Value="0"/>
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </MultiDataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
+                        CornerRadius="16"
+                        Visibility="{Binding HasNoInstances, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <Border Width="80" Height="80" CornerRadius="40" Background="{DynamicResource ControlFillColorSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,24">
                             <ui:SymbolIcon Symbol="Box24" FontSize="40" Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -192,6 +194,25 @@
                         <ui:TextBlock Text="{loc:Tr Get started by creating your first local Minecraft server instance.}" FontSize="14" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,32"/>
                         
                         <ui:Button Content="{loc:Tr Create Instance}" Icon="{ui:SymbolIcon Add24}" Appearance="Primary" Command="{Binding DataContext.NewInstanceCommand, RelativeSource={RelativeSource AncestorType=Page}}" HorizontalAlignment="Center" Cursor="Hand" Padding="32,10" FontSize="14" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- All-Hidden State (instances exist, but all are currently hidden) -->
+                <Border HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,64" Padding="64,48"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="16"
+                        Visibility="{Binding HasOnlyHiddenInstances, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Border Width="80" Height="80" CornerRadius="40" Background="{DynamicResource ControlFillColorSecondaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,24">
+                            <ui:SymbolIcon Symbol="EyeOff24" FontSize="40" Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+
+                        <ui:TextBlock FontTypography="Title" Text="{loc:Tr All servers are hidden}" FontWeight="SemiBold" Foreground="{DynamicResource TextFillColorPrimaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                        <ui:TextBlock Text="{Binding AllHiddenDescriptionText}" FontSize="14" Foreground="{DynamicResource TextFillColorTertiaryBrush}" HorizontalAlignment="Center" Margin="0,0,0,32"/>
+
+                        <ui:Button Content="{loc:Tr Show All Servers}" Icon="{ui:SymbolIcon Eye24}" Appearance="Primary" Command="{Binding DataContext.ShowAllServersCommand, RelativeSource={RelativeSource AncestorType=Page}}" HorizontalAlignment="Center" Cursor="Hand" Padding="24,10" FontSize="14" FontWeight="SemiBold"/>
                     </StackPanel>
                 </Border>
 
@@ -232,6 +253,9 @@
                                             <DataTrigger Binding="{Binding IsRunning}" Value="True">
                                                 <Setter Property="BorderBrush" Value="#10b981"/>
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsHidden}" Value="True">
+                                                <Setter Property="Opacity" Value="0.78"/>
+                                            </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </ui:Card.Style>
@@ -255,6 +279,20 @@
                                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                                 <ui:TextBlock FontTypography="Subtitle" Text="{Binding Name}" FontWeight="Bold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                                                 <ui:SymbolIcon Symbol="Pin24" FontSize="15" Visibility="{Binding IsPinned, Converter={StaticResource BoolToVis}}" Margin="6,2,0,0" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center" ToolTip="{loc:Tr Pinned to Top}"/>
+                                                <Border Background="{DynamicResource ControlFillColorSecondaryBrush}"
+                                                        BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}"
+                                                        BorderThickness="1"
+                                                        CornerRadius="4"
+                                                        Padding="6,1"
+                                                        Margin="8,2,0,0"
+                                                        VerticalAlignment="Center"
+                                                        Visibility="{Binding IsHidden, Converter={StaticResource BoolToVis}}"
+                                                        ToolTip="{loc:Tr 'Hidden from default dashboard view'}">
+                                                    <TextBlock Text="{loc:Tr Hidden}"
+                                                               FontSize="10"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
+                                                </Border>
                                             </StackPanel>
                                             <WrapPanel Margin="0,6,0,0">
                                                 <Border Background="{DynamicResource ControlFillColorSecondaryBrush}" BorderBrush="{DynamicResource ControlStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,0,5,3">
@@ -289,6 +327,18 @@
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding IsPinned}" Value="True">
                                                                         <Setter Property="Icon" Value="{ui:SymbolIcon PinOff24}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </MenuItem.Style>
+                                                    </MenuItem>
+                                                    <MenuItem Command="{Binding PlacementTarget.Tag.ToggleHiddenCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" CommandParameter="{Binding}" Header="{Binding HideActionText}">
+                                                        <MenuItem.Style>
+                                                            <Style TargetType="MenuItem" BasedOn="{StaticResource {x:Type MenuItem}}">
+                                                                <Setter Property="Icon" Value="{ui:SymbolIcon EyeOff24}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsHidden}" Value="True">
+                                                                        <Setter Property="Icon" Value="{ui:SymbolIcon Eye24}" />
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>

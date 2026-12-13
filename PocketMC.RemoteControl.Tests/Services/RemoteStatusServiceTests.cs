@@ -105,6 +105,30 @@ public sealed class RemoteStatusServiceTests : IDisposable
         Assert.Equal("147.185.221.95:19132", bedrockNumericIp.Address);
     }
 
+    [Fact]
+    public async Task GetInstanceStatus_WhenAutoCreateDisabledAndCustomAddressSet_IncludesCustomAddressWithoutPlayitCache()
+    {
+        var metadata = new InstanceMetadata
+        {
+            Id = Guid.NewGuid(),
+            Name = "CustomServer",
+            ServerType = "Paper",
+            AutoCreatePlayitTunnel = false,
+            CustomTunnelAddress = "play.customdomain.gg:25565"
+        };
+
+        var lifecycle = new FakeLifecycleService();
+        var monitor = new FakeResourceMonitorService();
+        var state = new ApplicationState();
+        var service = CreateService(metadata, lifecycle, monitor, state);
+
+        RemoteInstanceStatusDto status = (await service.GetInstanceStatusAsync(metadata.Id))!;
+
+        ServerIpDto? customIp = status.ServerIps.FirstOrDefault(ip => ip.Label == "Custom Address");
+        Assert.NotNull(customIp);
+        Assert.Equal("play.customdomain.gg:25565", customIp.Address);
+    }
+
     private RemoteStatusService CreateService(
         InstanceMetadata metadata,
         FakeLifecycleService lifecycle,

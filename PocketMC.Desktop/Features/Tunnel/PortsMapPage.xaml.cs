@@ -414,10 +414,6 @@ namespace PocketMC.Desktop.Features.Tunnel
 
                     foreach (var p in uniquePorts)
                     {
-                        var tunnel = activeTunnels.FirstOrDefault(t =>
-                            t.Port == p.Port &&
-                            (!t.Protocol.HasValue || t.Protocol == p.Protocol || t.Protocol == PortProtocol.TcpAndUdp));
-
                         string roleName;
                         string roleDetail;
                         string portType = "Main";
@@ -447,17 +443,30 @@ namespace PocketMC.Desktop.Features.Tunnel
                             portType = "Main";
                         }
 
+                        bool isPrimaryRole = portType == "Main";
+                        var tunnel = activeTunnels.FirstOrDefault(t =>
+                            t.Port == p.Port &&
+                            (!t.Protocol.HasValue || t.Protocol == p.Protocol || t.Protocol == PortProtocol.TcpAndUdp));
+
+                        string? customAddress = !server.AutoCreatePlayitTunnel &&
+                                                isPrimaryRole &&
+                                                !string.IsNullOrWhiteSpace(server.CustomTunnelAddress)
+                            ? server.CustomTunnelAddress.Trim()
+                            : null;
+
                         var route = new RouteViewModel
                         {
-                            PublicAddressLabel = tunnel != null && !string.IsNullOrEmpty(tunnel.PublicAddress)
-                                ? tunnel.PublicAddress
-                                : (tunnel != null ? "Allocating Address..." : "No active Playit tunnel"),
-                            PublicAddress = tunnel?.PublicAddress ?? string.Empty,
-                            ProtocolLabel = tunnel?.TunnelTypeDisplay ?? p.Name,
+                            PublicAddressLabel = customAddress != null
+                                ? customAddress
+                                : tunnel != null && !string.IsNullOrEmpty(tunnel.PublicAddress)
+                                    ? tunnel.PublicAddress
+                                    : (tunnel != null ? "Allocating Address..." : (server.AutoCreatePlayitTunnel ? "No active Playit tunnel" : "Auto-tunnel disabled")),
+                            PublicAddress = customAddress ?? tunnel?.PublicAddress ?? string.Empty,
+                            ProtocolLabel = customAddress != null ? L.T("Custom Tunnel") : (tunnel?.TunnelTypeDisplay ?? p.Name),
                             LocalPortLabel = $"{p.Port} / {p.Protocol}",
                             IsOnline = isOnline,
                             IsLeased = _portLeaseRegistry.GetAllLeases().Any(l => l.Port == p.Port && l.InstanceId == server.Id),
-                            HasTunnel = tunnel != null,
+                            HasTunnel = customAddress != null || tunnel != null,
                             ActiveColor = activeColor,
                             ServiceRoleName = roleName,
                             ServiceRoleDetail = roleDetail,

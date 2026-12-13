@@ -44,7 +44,17 @@ public sealed class RemoteDashboardHost
     private readonly ServerConfigurationService? _serverConfigurationService;
     private readonly PocketMC.Infrastructure.Backups.BackupService? _backupService;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<Guid, bool> _activeBackups = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ChunkUploadState> _activeChunkUploads = new();
     private readonly SemaphoreSlim _startGate = new(1, 1);
+
+    private sealed class ChunkUploadState
+    {
+        public string StagedPath { get; init; } = string.Empty;
+        public string DestinationPath { get; init; } = string.Empty;
+        public int NextChunkIndex { get; set; }
+        public long TotalBytesWritten { get; set; }
+        public DateTimeOffset UpdatedAtUtc { get; set; }
+    }
     private WebApplication? _app;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _revokedSessions = new();
     private readonly InstanceOperationCoordinator _operations = new();
@@ -106,12 +116,13 @@ public sealed class RemoteDashboardHost
             builder.WebHost.UseUrls($"http://{bindAddress}:{settings.Port}");
             builder.WebHost.ConfigureKestrel(kestrel =>
             {
-                kestrel.Limits.MaxRequestBodySize = 104_857_600; // 100 MB (matching Cloudflare Tunnel payload limit)
+                kestrel.Limits.MaxRequestBodySize = 524_288_000; // 500 MB (PlayIt HTTPS / LAN; Cloudflare chunks at <= 16 MB)
+                kestrel.Limits.MinRequestBodyDataRate = null; // Avoid dropping slow uploads over remote tunnels
             });
             builder.Logging.ClearProviders();
             builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
             {
-                options.MultipartBodyLengthLimit = 104_857_600; // 100 MB
+                options.MultipartBodyLengthLimit = 524_288_000; // 500 MB
             });
             builder.Services.ConfigureHttpJsonOptions(options =>
             {
@@ -853,7 +864,7 @@ public sealed class RemoteDashboardHost
             int uploadedCount = 0;
             foreach (var file in form.Files)
             {
-                if (file.Length <= 0) continue;
+                if (file.Length < 0) continue;
                 string fileName = Path.GetFileName(file.FileName);
                 if (string.IsNullOrWhiteSpace(fileName)) continue;
 
@@ -878,7 +889,166 @@ public sealed class RemoteDashboardHost
                 _auditLogService.Log(context.User.Identity?.Name, "file.upload", instanceId, Path.GetRelativePath(serverDir, destinationPath));
             }
 
+            if (uploadedCount == 0)
+            {
+                return Results.BadRequest(new { error = "No valid files were included in the upload." });
+            }
+
             return Results.Ok(new { success = true, uploaded = uploadedCount });
+        });
+
+        api.MapPost("/instances/{instanceId:guid}/files/upload/chunk", async (HttpContext context, Guid instanceId) =>
+        {
+            if (!HasInstanceAccess(context, instanceId) || !HasPermission(context, u => u.AllowRemoteFileManager))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            var serverDir = _instanceRegistry?.GetPath(instanceId);
+            if (string.IsNullOrEmpty(serverDir) || !Directory.Exists(serverDir)) return Results.NotFound(new { error = "Instance folder not found" });
+
+            if (!context.Request.HasFormContentType)
+            {
+                return Results.BadRequest(new { error = "Form-data with upload chunk is required." });
+            }
+
+            var form = await context.Request.ReadFormAsync();
+            string targetFolderRel = form.TryGetValue("path", out var formPath) ? formPath.ToString() : string.Empty;
+            string rawFileName = form.TryGetValue("fileName", out var formFileName) ? formFileName.ToString() : string.Empty;
+            string rawUploadId = form.TryGetValue("uploadId", out var formUploadId) ? formUploadId.ToString() : string.Empty;
+            if (!int.TryParse(form["chunkIndex"].ToString(), out int chunkIndex) ||
+                !int.TryParse(form["totalChunks"].ToString(), out int totalChunks) ||
+                chunkIndex < 0 || totalChunks < 1 || totalChunks > 200 || chunkIndex >= totalChunks)
+            {
+                return Results.BadRequest(new { error = "Invalid chunk index parameters." });
+            }
+
+            if (!Guid.TryParseExact(rawUploadId, "N", out Guid parsedUploadGuid))
+            {
+                return Results.BadRequest(new { error = "Invalid upload identifier." });
+            }
+
+            string uploadKey = $"{instanceId:N}:{parsedUploadGuid:N}";
+            string fileName = Path.GetFileName(rawFileName);
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                return Results.BadRequest(new { error = "A valid file name is required." });
+            }
+
+            string? targetDirectory = GetSanitizedPath(serverDir, targetFolderRel);
+            if (targetDirectory == null)
+            {
+                return Results.BadRequest(new { error = "Invalid upload directory path." });
+            }
+
+            string? destinationPath = GetSanitizedPath(serverDir, Path.Combine(targetFolderRel, fileName));
+            if (destinationPath == null)
+            {
+                return Results.BadRequest(new { error = "Invalid upload destination path." });
+            }
+
+            if (!CanModifyProtectedFile(context, destinationPath, serverDir))
+            {
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            IFormFile? chunk = form.Files.GetFile("chunk") ?? form.Files.FirstOrDefault();
+            if (chunk == null || chunk.Length < 0 || chunk.Length > 33_554_432) // 32 MB safety cap per chunk
+            {
+                return Results.BadRequest(new { error = "Invalid upload chunk payload." });
+            }
+
+            if (!Directory.Exists(targetDirectory))
+            {
+                Directory.CreateDirectory(targetDirectory);
+            }
+
+            using var operation = await _operations.AcquireAsync(serverDir, cancellationToken: context.RequestAborted);
+            CleanupExpiredChunkUploads();
+
+            if (chunkIndex == 0)
+            {
+                string staged = destinationPath + $".{parsedUploadGuid:N}.part";
+                if (_activeChunkUploads.TryRemove(uploadKey, out ChunkUploadState? previousState) &&
+                    File.Exists(previousState.StagedPath))
+                {
+                    File.Delete(previousState.StagedPath);
+                }
+
+                try
+                {
+                    await using (var targetStream = new FileStream(staged, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        await chunk.CopyToAsync(targetStream, context.RequestAborted);
+                    }
+
+                    if (totalChunks == 1)
+                    {
+                        PocketMC.Domain.Storage.FileUtils.PromoteFile(staged, destinationPath);
+                        _auditLogService.Log(context.User.Identity?.Name, "file.upload", instanceId, Path.GetRelativePath(serverDir, destinationPath));
+                        return Results.Ok(new { success = true, completed = true, uploaded = 1 });
+                    }
+
+                    _activeChunkUploads[uploadKey] = new ChunkUploadState
+                    {
+                        StagedPath = staged,
+                        DestinationPath = destinationPath,
+                        NextChunkIndex = 1,
+                        TotalBytesWritten = chunk.Length,
+                        UpdatedAtUtc = DateTimeOffset.UtcNow
+                    };
+                    return Results.Ok(new { success = true, completed = false, nextChunkIndex = 1 });
+                }
+                catch
+                {
+                    if (File.Exists(staged)) File.Delete(staged);
+                    _activeChunkUploads.TryRemove(uploadKey, out _);
+                    throw;
+                }
+            }
+
+            if (!_activeChunkUploads.TryGetValue(uploadKey, out ChunkUploadState? state) ||
+                !string.Equals(state.DestinationPath, destinationPath, StringComparison.OrdinalIgnoreCase) ||
+                state.NextChunkIndex != chunkIndex ||
+                !File.Exists(state.StagedPath))
+            {
+                return Results.Conflict(new { error = "Chunk sequence mismatch or upload expired. Please retry the upload." });
+            }
+
+            if (state.TotalBytesWritten + chunk.Length > 524_288_000)
+            {
+                if (File.Exists(state.StagedPath)) File.Delete(state.StagedPath);
+                _activeChunkUploads.TryRemove(uploadKey, out _);
+                return Results.BadRequest(new { error = "Total upload size exceeds 500 MB limit." });
+            }
+
+            try
+            {
+                await using (var targetStream = new FileStream(state.StagedPath, FileMode.Append, FileAccess.Write, FileShare.None))
+                {
+                    await chunk.CopyToAsync(targetStream, context.RequestAborted);
+                }
+
+                state.TotalBytesWritten += chunk.Length;
+                state.NextChunkIndex = chunkIndex + 1;
+                state.UpdatedAtUtc = DateTimeOffset.UtcNow;
+
+                if (chunkIndex == totalChunks - 1)
+                {
+                    PocketMC.Domain.Storage.FileUtils.PromoteFile(state.StagedPath, destinationPath);
+                    _activeChunkUploads.TryRemove(uploadKey, out _);
+                    _auditLogService.Log(context.User.Identity?.Name, "file.upload", instanceId, Path.GetRelativePath(serverDir, destinationPath));
+                    return Results.Ok(new { success = true, completed = true, uploaded = 1 });
+                }
+
+                return Results.Ok(new { success = true, completed = false, nextChunkIndex = state.NextChunkIndex });
+            }
+            catch
+            {
+                if (File.Exists(state.StagedPath)) File.Delete(state.StagedPath);
+                _activeChunkUploads.TryRemove(uploadKey, out _);
+                throw;
+            }
         });
 
         // ---------------------------------------------------------
@@ -1209,6 +1379,18 @@ public sealed class RemoteDashboardHost
         }
 
         return result;
+    }
+
+    private void CleanupExpiredChunkUploads()
+    {
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow.AddMinutes(-30);
+        foreach (var entry in _activeChunkUploads)
+        {
+            if (entry.Value.UpdatedAtUtc < cutoff && _activeChunkUploads.TryRemove(entry.Key, out var expired))
+            {
+                try { if (File.Exists(expired.StagedPath)) File.Delete(expired.StagedPath); } catch { }
+            }
+        }
     }
 
     private static string? GetSanitizedPath(string baseDir, string relativePath)

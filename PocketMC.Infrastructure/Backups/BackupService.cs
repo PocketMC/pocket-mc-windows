@@ -124,9 +124,23 @@ public class BackupService
         metadata.LastBackupTime = DateTime.UtcNow;
         SaveMetadata(metadata, serverDir);
 
-        // Prune old backups
-        var backupDir = GetBackupDirectory(serverDir, metadata);
-        PruneOldBackups(backupDir, Math.Max(1, metadata.MaxBackupsToKeep), metadata.Id);
+        // Prune old backups when automated retention is enabled
+        if (metadata.EnableAutomatedBackupRetention &&
+            !(isManualBackup && metadata.ExcludeManualBackupsFromKeepLimit))
+        {
+            var backupDir = GetBackupDirectory(serverDir, metadata);
+            HashSet<string>? excludedFiles = null;
+            if (metadata.ExcludeManualBackupsFromKeepLimit)
+            {
+                var retentionManifest = BackupManifest.Load(serverDir);
+                excludedFiles = retentionManifest.Entries
+                    .Where(e => e.Trigger == BackupTrigger.Manual && !string.IsNullOrWhiteSpace(e.FileName))
+                    .Select(e => Path.GetFileName(e.FileName))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+
+            PruneOldBackups(backupDir, Math.Max(1, metadata.MaxBackupsToKeep), metadata.Id, excludedFiles);
+        }
 
         // Purge manifest entries whose files were pruned
         try
@@ -936,11 +950,17 @@ public class BackupService
         return false;
     }
 
-    private void PruneOldBackups(string backupDirectory, int maxToKeep, Guid instanceId)
+    private void PruneOldBackups(
+        string backupDirectory,
+        int maxToKeep,
+        Guid instanceId,
+        IReadOnlySet<string>? excludedFileNames = null)
     {
         var files = new DirectoryInfo(backupDirectory)
             .GetFiles($"world-{instanceId:N}-*.zip")
-            .OrderByDescending(f => f.CreationTime)
+            .Where(f => excludedFileNames == null || !excludedFileNames.Contains(f.Name))
+            .OrderByDescending(f => f.CreationTimeUtc)
+            .ThenByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         for (int i = maxToKeep; i < files.Count; i++)

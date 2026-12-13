@@ -47,6 +47,12 @@ namespace PocketMC.Desktop.Features.Settings
         private string? _serverIp;
         public string? ServerIp { get => _serverIp; set { if (SetProperty(ref _serverIp, value)) _markDirty(); } }
 
+        private bool _autoCreatePlayitTunnel = true;
+        public bool AutoCreatePlayitTunnel { get => _autoCreatePlayitTunnel; set { if (SetProperty(ref _autoCreatePlayitTunnel, value)) _markDirty(); } }
+
+        private string? _customTunnelAddress;
+        public string? CustomTunnelAddress { get => _customTunnelAddress; set { if (SetProperty(ref _customTunnelAddress, value)) _markDirty(); } }
+
         private BitmapImage? _serverIcon;
         public BitmapImage? ServerIcon { get => _serverIcon; set => SetProperty(ref _serverIcon, value); }
 

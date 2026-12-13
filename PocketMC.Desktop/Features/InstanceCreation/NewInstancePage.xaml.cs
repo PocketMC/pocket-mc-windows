@@ -296,6 +296,18 @@ namespace PocketMC.Desktop.Features.InstanceCreation
             UpdateCreateButtonState();
         }
 
+        private void ChkAutoCreatePlayitTunnel_Changed(object sender, RoutedEventArgs e)
+        {
+            if (CustomTunnelPanel == null || ChkAutoCreatePlayitTunnel == null)
+            {
+                return;
+            }
+
+            CustomTunnelPanel.Visibility = ChkAutoCreatePlayitTunnel.IsChecked == false
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
         private async Task LoadVersionsAsync(string serverType)
         {
             int requestId = Interlocked.Increment(ref _versionLoadRequestId);
@@ -536,6 +548,19 @@ namespace PocketMC.Desktop.Features.InstanceCreation
                 {
                     throw new InvalidOperationException("Instance directory could not be resolved after creation.");
                 }
+
+                bool autoCreateTunnel = ChkAutoCreatePlayitTunnel?.IsChecked != false;
+                metadata.AutoCreatePlayitTunnel = autoCreateTunnel;
+                if (!autoCreateTunnel)
+                {
+                    string customAddress = TxtCustomTunnelAddress?.Text?.Trim() ?? string.Empty;
+                    metadata.CustomTunnelAddress = string.IsNullOrWhiteSpace(customAddress) ? null : customAddress;
+                }
+                else
+                {
+                    metadata.CustomTunnelAddress = null;
+                }
+                _instanceManager.SaveMetadata(metadata, createdInstancePath);
 
                 createdFolderName = Path.GetFileName(createdInstancePath);
                 string jarFile = "server.jar";

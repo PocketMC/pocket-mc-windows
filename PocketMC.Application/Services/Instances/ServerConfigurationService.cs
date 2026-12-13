@@ -89,6 +89,8 @@ public sealed class ServerConfigurationService
             ScheduledRebootIntervalHours = metadata.ScheduledRebootIntervalHours > 0 ? metadata.ScheduledRebootIntervalHours : 24,
             ScheduledRebootWarning = metadata.ScheduledRebootWarning,
             ScheduledRebootWarningSeconds = metadata.ScheduledRebootWarningSeconds > 0 ? metadata.ScheduledRebootWarningSeconds : 60,
+            EnableAutomatedBackupRetention = metadata.EnableAutomatedBackupRetention,
+            ExcludeManualBackupsFromKeepLimit = metadata.ExcludeManualBackupsFromKeepLimit,
             BackupIntervalHours = metadata.BackupIntervalHours,
             MaxBackupsToKeep = metadata.MaxBackupsToKeep,
             Motd = TryGetDisplayName(props, profile, out var motd) ? motd : "A Minecraft Server",
@@ -144,6 +146,8 @@ public sealed class ServerConfigurationService
         metadata.ScheduledRebootIntervalHours = configuration.ScheduledRebootIntervalHours;
         metadata.ScheduledRebootWarning = configuration.ScheduledRebootWarning;
         metadata.ScheduledRebootWarningSeconds = configuration.ScheduledRebootWarningSeconds;
+        metadata.EnableAutomatedBackupRetention = configuration.EnableAutomatedBackupRetention;
+        metadata.ExcludeManualBackupsFromKeepLimit = configuration.ExcludeManualBackupsFromKeepLimit;
         metadata.BackupIntervalHours = configuration.BackupIntervalHours;
         metadata.MaxBackupsToKeep = configuration.MaxBackupsToKeep;
         metadata.CustomJavaPath = string.IsNullOrWhiteSpace(configuration.CustomJavaPath) ? null : configuration.CustomJavaPath;

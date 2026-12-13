@@ -109,6 +109,168 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
         Assert.False(vm.IsTunnelResolving);
     }
 
+    [Fact]
+    public async Task EnsureTunnelFlowAsync_WhenAutoCreateDisabledAndNoTunnelExists_NeverCallsCreateTunnel()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Manual Tunnel", serverType: "Paper");
+        metadata.AutoCreatePlayitTunnel = false;
+        workspace.InstanceManager.SaveMetadata(metadata, workspace.GetInstancePath(metadata.Id));
+        workspace.WriteServerProperties(metadata.Id, "server-port=25565");
+        workspace.WritePlayitSecret();
+        workspace.EnsurePlayitBinaryExists();
+        bool createCalled = false;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri?.AbsolutePath.Contains("tunnels/create") == true)
+            {
+                createCalled = true;
+                return JsonResponse("""{"status":"success","data":{"id":"unexpected"}}""");
+            }
+
+            return JsonResponse("""{"status":"success","data":{"tunnels":[]}}""");
+        });
+        InstanceTunnelOrchestrator orchestrator = CreateOrchestrator(workspace, apiClient);
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        Assert.False(createCalled);
+        Assert.False(vm.HasTunnelAddress);
+        Assert.False(vm.IsTunnelResolving);
+    }
+
+    [Fact]
+    public async Task EnsureTunnelFlowAsync_WhenAutoCreateDisabledAndCustomAddressSet_AppliesCustomAddressWithoutCreate()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Custom Domain", serverType: "Paper");
+        metadata.AutoCreatePlayitTunnel = false;
+        metadata.CustomTunnelAddress = "play.squidcustom.gg:25565";
+        workspace.InstanceManager.SaveMetadata(metadata, workspace.GetInstancePath(metadata.Id));
+        workspace.WriteServerProperties(metadata.Id, "server-port=25565");
+        bool anyApiCalled = false;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ =>
+        {
+            anyApiCalled = true;
+            return JsonResponse("""{"status":"success","data":{"tunnels":[]}}""");
+        });
+        InstanceTunnelOrchestrator orchestrator = CreateOrchestrator(workspace, apiClient);
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        Assert.False(anyApiCalled);
+        Assert.Equal("play.squidcustom.gg:25565", vm.TunnelAddress);
+        Assert.Equal("play.squidcustom.gg:25565", workspace.AppState.GetTunnelAddress(metadata.Id));
+        Assert.False(vm.IsTunnelResolving);
+    }
+
+    [Fact]
+    public async Task EnsureTunnelFlowAsync_WhenAutoCreateDisabledAndExistingPortTunnelExists_ResolvesExistingTunnelWithoutCreate()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Existing Port Tunnel", serverType: "Paper");
+        metadata.AutoCreatePlayitTunnel = false;
+        workspace.InstanceManager.SaveMetadata(metadata, workspace.GetInstancePath(metadata.Id));
+        workspace.WriteServerProperties(metadata.Id, "server-port=25565");
+        workspace.WritePlayitSecret();
+        workspace.EnsurePlayitBinaryExists();
+        bool createCalled = false;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri?.AbsolutePath.Contains("tunnels/create") == true)
+            {
+                createCalled = true;
+                return JsonResponse("""{"status":"success","data":{"id":"unexpected"}}""");
+            }
+
+            return JsonResponse(TunnelListJson(
+                port: 25565,
+                connectAddresses: """[{ "type": "domain", "value": { "hostname": "existing.playit.gg", "port": 25565 } }]""",
+                publicAllocations: "[]"));
+        });
+        InstanceTunnelOrchestrator orchestrator = CreateOrchestrator(workspace, apiClient);
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        Assert.False(createCalled);
+        Assert.Equal("existing.playit.gg:25565", vm.TunnelAddress);
+        Assert.False(vm.IsTunnelResolving);
+    }
+
+    [Fact]
+    public async Task EnsureTunnelFlowAsync_WhenAutoCreateDisabledAndAgentStopped_DoesNotStartAgentOrCreateTunnel()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Agent Offline Manual", serverType: "Paper");
+        metadata.AutoCreatePlayitTunnel = false;
+        workspace.InstanceManager.SaveMetadata(metadata, workspace.GetInstancePath(metadata.Id));
+        workspace.WriteServerProperties(metadata.Id, "server-port=25565");
+        workspace.WritePlayitSecret();
+        workspace.EnsurePlayitBinaryExists();
+        bool anyApiCalled = false;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ =>
+        {
+            anyApiCalled = true;
+            return JsonResponse("""{"status":"success","data":{"tunnels":[]}}""");
+        });
+
+        PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
+        PortProbeService probeService = workspace.CreatePortProbeService();
+        PortLeaseRegistry leaseRegistry = workspace.CreatePortLeaseRegistry();
+        var orchestrator = new InstanceTunnelOrchestrator(
+            workspace.CreateTunnelService(apiClient, harness.Service),
+            harness.Service,
+            workspace.AppState,
+            workspace.CreatePortPreflightService(),
+            new PortFailureMessageService(),
+            workspace.CreatePortRecoveryService(probeService, leaseRegistry),
+            workspace.Registry,
+            workspace.InstanceManager,
+            new SilentDialogService(),
+            new ImmediateDispatcher(),
+            NullLogger<InstanceTunnelOrchestrator>.Instance,
+            new PocketMC.Infrastructure.Networking.SimpleVoiceChatDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()));
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        Assert.False(harness.Service.IsRunning);
+        Assert.False(anyApiCalled);
+        Assert.False(vm.IsTunnelResolving);
+    }
+
+    [Fact]
+    public async Task EnsureSimpleVoiceChatBeforeStartAsync_WhenAutoCreateDisabled_DoesNotCreateTunnelOrPrompt()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Voice Disabled", serverType: "Fabric");
+        metadata.AutoCreatePlayitTunnel = false;
+        workspace.InstanceManager.SaveMetadata(metadata, workspace.GetInstancePath(metadata.Id));
+        workspace.WriteFile(metadata.Id, Path.Combine("mods", "voicechat-2.5.0.jar"), "jar");
+        workspace.WritePlayitSecret();
+        workspace.EnsurePlayitBinaryExists();
+        bool createCalled = false;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri?.AbsolutePath.Contains("tunnels/create") == true)
+            {
+                createCalled = true;
+            }
+
+            return JsonResponse("""{"status":"success","data":{"tunnels":[]}}""");
+        });
+        InstanceTunnelOrchestrator orchestrator = CreateOrchestrator(workspace, apiClient);
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        bool shouldStart = await orchestrator.EnsureSimpleVoiceChatBeforeStartAsync(vm);
+
+        Assert.True(shouldStart);
+        Assert.False(createCalled);
+    }
+
     private static InstanceCardViewModel CreateCard(PortReliabilityTestWorkspace workspace, InstanceMetadata metadata)
     {
         var processManager = workspace.CreateServerProcessManager();

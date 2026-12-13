@@ -232,6 +232,8 @@ namespace PocketMC.Desktop.Features.Settings
             General.ServerIp = cfg.ServerIp;
             General.GeyserBedrockPort = Metadata.GeyserBedrockPort?.ToString() ?? "19132";
             General.AutoStartWithApp = Metadata.AutoStartWithApp;
+            General.AutoCreatePlayitTunnel = Metadata.AutoCreatePlayitTunnel;
+            General.CustomTunnelAddress = Metadata.CustomTunnelAddress ?? string.Empty;
             Addons.AutoUpdateAddons = Metadata.AutoUpdateAddons;
             World.AutoUpdateDataPacks = Metadata.AutoUpdateDataPacks;
             World.AutoUpdateResourcePack = Metadata.AutoUpdateResourcePack;
@@ -284,6 +286,10 @@ namespace PocketMC.Desktop.Features.Settings
             foreach (var kvp in cfg.AllProperties) Advanced.AdvancedProperties.Add(Advanced.CreatePropertyItem(kvp.Key, kvp.Value));
 
             Addons.LoadAddons();
+            Backups.EnableAutomatedBackupRetention = Metadata.EnableAutomatedBackupRetention;
+            Backups.ExcludeManualBackupsFromKeepLimit = Metadata.ExcludeManualBackupsFromKeepLimit;
+            Backups.BackupIntervalHours = Metadata.BackupIntervalHours;
+            Backups.MaxBackupsToKeep = Metadata.MaxBackupsToKeep;
             Backups.CustomBackupDirectory = Metadata.CustomBackupDirectory;
             Backups.LoadBackups();
 
@@ -329,33 +335,58 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task ResolveTunnelAddressAsync(PlayitApiClient client)
         {
+            if (!Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+            {
+                PlayitAddress = Metadata.CustomTunnelAddress.Trim();
+                if (!HasGeyser)
+                {
+                    return;
+                }
+            }
+
             if (!int.TryParse(General.ServerPort, out int port))
             {
                 PlayitAddress = "⚠ Invalid port number.";
                 if (HasGeyser) PlayitBedrockAddress = "⚠ Invalid port number.";
                 return;
             }
-            PlayitAddress = "⏳ Resolving tunnel...";
+            if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+            {
+                PlayitAddress = "⏳ Resolving tunnel...";
+            }
             if (HasGeyser) PlayitBedrockAddress = "⏳ Resolving Bedrock tunnel...";
             try
             {
                 IReadOnlyList<PortCheckRequest> requests = BuildPortRequestsForSettings(port);
                 PortCheckRequest primaryRequest = requests.FirstOrDefault(IsPrimaryTunnelRequest)
-                    ?? new PortCheckRequest(port, GetDefaultProtocol(Metadata), instanceId: Metadata.Id, instanceName: Metadata.Name, instancePath: ServerDir);
+                    ?? new PortCheckRequest(
+                        port,
+                        GetDefaultProtocol(Metadata),
+                        instanceId: Metadata.Id,
+                        instanceName: Metadata.Name,
+                        instancePath: ServerDir);
                 PortCheckRequest? geyserRequest = requests.FirstOrDefault(IsGeyserBedrockRequest);
 
                 var result = await client.GetTunnelsAsync();
                 if (!result.Success)
                 {
                     string failureText = BuildPlayitFailureText(result);
-                    PlayitAddress = failureText;
+                    if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+                    {
+                        PlayitAddress = failureText;
+                    }
                     if (HasGeyser) PlayitBedrockAddress = failureText;
                     return;
                 }
-                var match = PlayitApiClient.FindTunnelForRequest(result.Tunnels, primaryRequest);
-                PlayitAddress = match != null
-                    ? match.PublicAddress
-                    : L.F("No {0} tunnel found for port {1}. Please create one.", FormatProtocol(primaryRequest.Protocol), primaryRequest.Port);
+                if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+                {
+                    var match = PlayitApiClient.FindTunnelForRequest(result.Tunnels, primaryRequest);
+                    PlayitAddress = match != null
+                        ? match.PublicAddress
+                        : Metadata.AutoCreatePlayitTunnel
+                            ? L.F("No {0} tunnel found for port {1}. Please create one.", FormatProtocol(primaryRequest.Protocol), primaryRequest.Port)
+                            : L.F("No matching {0} tunnel found (auto-create disabled).", FormatProtocol(primaryRequest.Protocol));
+                }
 
                 if (HasGeyser)
                 {
@@ -535,6 +566,8 @@ namespace PocketMC.Desktop.Features.Settings
                 ScheduledRebootIntervalHours = int.TryParse(Advanced.ScheduledRebootIntervalHours, out int srh) && srh > 0 ? srh : 24,
                 ScheduledRebootWarning = Advanced.ScheduledRebootWarning,
                 ScheduledRebootWarningSeconds = int.TryParse(Advanced.ScheduledRebootWarningSeconds, out int rws) && rws >= 0 ? rws : 60,
+                EnableAutomatedBackupRetention = Backups.EnableAutomatedBackupRetention,
+                ExcludeManualBackupsFromKeepLimit = Backups.ExcludeManualBackupsFromKeepLimit,
                 BackupIntervalHours = Backups.BackupIntervalHours,
                 MaxBackupsToKeep = Backups.MaxBackupsToKeep,
                 Motd = General.Motd ?? "",
@@ -582,14 +615,32 @@ namespace PocketMC.Desktop.Features.Settings
             Metadata.Name = General.InstanceName;
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;
+            Metadata.AutoCreatePlayitTunnel = General.AutoCreatePlayitTunnel;
+            Metadata.CustomTunnelAddress = !Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(General.CustomTunnelAddress)
+                ? General.CustomTunnelAddress.Trim()
+                : null;
             Metadata.AutoUpdateAddons = Addons.AutoUpdateAddons;
             Metadata.AutoUpdateDataPacks = World.AutoUpdateDataPacks;
             Metadata.AutoUpdateResourcePack = World.AutoUpdateResourcePack;
             Metadata.CustomBackupDirectory = Backups.CustomBackupDirectory;
+            Metadata.EnableAutomatedBackupRetention = Backups.EnableAutomatedBackupRetention;
+            Metadata.ExcludeManualBackupsFromKeepLimit = Backups.ExcludeManualBackupsFromKeepLimit;
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;
             Metadata.MaxBackupsToKeep = Backups.MaxBackupsToKeep;
 
             _serverConfigurationService.Save(Metadata, currentServerDir, cfg);
+            if (!Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+            {
+                _applicationState.SetTunnelAddress(Metadata.Id, Metadata.CustomTunnelAddress);
+            }
+            else if (!Metadata.AutoCreatePlayitTunnel)
+            {
+                _applicationState.ClearTunnelAddress(Metadata.Id);
+            }
+            if (_playitApiClient != null)
+            {
+                _ = ResolveTunnelAddressAsync(_playitApiClient);
+            }
             if (Advanced.IsRawServerPropertiesDirty)
             {
                 _serverConfigurationService.SaveRawProperties(currentServerDir, Advanced.RawServerProperties);

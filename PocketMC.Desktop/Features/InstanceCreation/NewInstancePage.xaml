@@ -299,6 +299,44 @@
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
+
+                        <!-- Tunnel Configuration -->
+                        <StackPanel x:Name="TunnelPanel" Margin="0,0,0,0">
+                            <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="0,16,0,16"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox x:Name="ChkAutoCreatePlayitTunnel"
+                                          Grid.Column="0"
+                                          IsChecked="True"
+                                          Checked="ChkAutoCreatePlayitTunnel_Changed"
+                                          Unchecked="ChkAutoCreatePlayitTunnel_Changed"
+                                          VerticalAlignment="Top"
+                                          Margin="0,2,12,0"/>
+
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{loc:Tr 'Automatic Playit.gg tunnel generation'}" FontWeight="Medium" FontSize="13" Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="{loc:Tr 'Create Playit.gg tunnels automatically for this server. Turn off to assign a custom public address.'}"
+                                               FontSize="12"
+                                               Opacity="0.8"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel x:Name="CustomTunnelPanel" Visibility="Collapsed" Margin="0,14,0,0">
+                                <TextBlock Text="{loc:Tr 'Custom Public Address (Optional)'}" Margin="0,0,0,6" Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                <ui:TextBox x:Name="TxtCustomTunnelAddress"
+                                            PlaceholderText="{loc:Tr 'e.g. play.example.com:25565'}"
+                                            Margin="0,0,0,6"/>
+                                <TextBlock Text="{loc:Tr 'Shown on the Dashboard when set. Leave blank to use an existing Playit tunnel on this port or play LAN.'}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
                 </ui:Card>
 
