@@ -169,6 +169,7 @@ namespace PocketMC.Infrastructure.Configuration
         public static string LinkContributorSahaj { get; private set; } = "https://github.com/SizWinz";
         public static string LinkHelperJohndinglesin { get; private set; } = "https://github.com/Johndinglesin";
         public static string LinkHelperMingsiAmz { get; private set; } = "https://github.com/MingsiAmz";
+        public static string LinkHelperVeneito { get; private set; } = "https://github.com/veneito";
         public static string LinkDonatorNexVice { get; private set; } = "https://discord.com/users/524387761541742592";
         public static string LinkOrganization { get; private set; } = "https://ds-labs-portfolio.vercel.app";
         public static string LinkPlayitWebsite { get; private set; } = "https://playit.gg";
@@ -457,6 +458,9 @@ namespace PocketMC.Infrastructure.Configuration
 
                             var helperMingsiMatch = Regex.Match(trimmed, @"link_helper_mingsiamz:\s*""?([^""\r\n]+)""?");
                             if (helperMingsiMatch.Success) LinkHelperMingsiAmz = helperMingsiMatch.Groups[1].Value;
+
+                            var helperVeneitoMatch = Regex.Match(trimmed, @"link_helper_veneito:\s*""?([^""\r\n]+)""?");
+                            if (helperVeneitoMatch.Success) LinkHelperVeneito = helperVeneitoMatch.Groups[1].Value;
 
                             var nexviceMatch = Regex.Match(trimmed, @"link_donator_nexvice:\s*""?([^""\r\n]+)""?");
                             if (nexviceMatch.Success) LinkDonatorNexVice = nexviceMatch.Groups[1].Value;

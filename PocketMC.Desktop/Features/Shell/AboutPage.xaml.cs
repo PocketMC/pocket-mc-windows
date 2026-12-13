@@ -157,6 +157,11 @@ namespace PocketMC.Desktop.Features.Shell
             OpenLink(AppConfig.LinkHelperMingsiAmz);
         }
 
+        private void OpenVeneitoGitHub_Click(object sender, RoutedEventArgs e)
+        {
+            OpenLink(AppConfig.LinkHelperVeneito);
+        }
+
         private void OpenNexViceDiscord_Click(object sender, RoutedEventArgs e)
         {
             OpenLink(AppConfig.LinkDonatorNexVice);
