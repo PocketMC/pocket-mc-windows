@@ -260,19 +260,38 @@ jobs:
           $installerUrl = "${{ steps.config.outputs.link_releases }}/download/v$version/${{ steps.config.outputs.app_id }}-win-Setup.exe"
           $releaseNotesUrl = "${{ steps.config.outputs.link_releases }}/tag/v$version"
           $today = (Get-Date).ToString("yyyy-MM-dd")
+          $manifestDir = "${{ runner.temp }}/winget-manifest"
 
           # Allow release asset propagation on GitHub CDN
           Start-Sleep -Seconds 10
 
-          Write-Host "Submitting $packageId v$version update to WinGet..."
+          Write-Host "Generating WinGet manifest locally for $packageId v$version..."
+          New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
           .\wingetcreate.exe update $packageId `
             --version $version `
             --urls "$installerUrl|x64|user" `
             --release-notes-url $releaseNotesUrl `
             --release-date $today `
-            --token $env:WINGET_TOKEN `
-            --submit
+            --out $manifestDir `
+            --no-open
 
           if ($LASTEXITCODE -ne 0) {
-            Write-Warning "wingetcreate exited with code $LASTEXITCODE"
+            Write-Warning "wingetcreate update failed with exit code $LASTEXITCODE"
+            exit 1
           }
+
+          # Patch inline ReleaseNotes into the locale manifest (wingetcreate update
+          # does not expose --release-notes; the validator requires it alongside releaseNotesUrl).
+          $localePath = Join-Path $manifestDir "PocketMC.PocketMC.locale.en-US.yaml"
+          if (Test-Path $localePath) {
+            $notes = "v$version adds data pack and resource pack management with local SHA-1 import, Playit v2.1.0 upgrade, live hot backups for Bedrock and Java, console command autocomplete, UI scaling, dashboard server hiding, chunked remote uploads, full zh-CN localization, hardened downloads, WinGet release automation, and critical server configuration fixes."
+            (Get-Content $localePath) -replace '^(ReleaseNotesUrl:.*)$', "ReleaseNotes: $notes`n`$1" | Set-Content $localePath
+            Write-Host "Patched ReleaseNotes into $localePath"
+          } else {
+            Write-Warning "Locale manifest not found at $localePath; skipping ReleaseNotes patch"
+          }
+
+          Write-Host "Submitting $packageId v$version to WinGet..."
+          .\wingetcreate.exe submit `
+            --token $env:WINGET_TOKEN `
+            --manifest $manifestDir
