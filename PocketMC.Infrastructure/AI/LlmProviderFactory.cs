@@ -63,10 +63,10 @@ public class LlmProviderFactory : ILlmProviderFactory
         return provider switch
         {
             AiProviderType.Gemini => ("gemini-3.8-flash", "https://generativelanguage.googleapis.com/v1beta/models/{0}:generateContent"),
-            AiProviderType.OpenAI => ("gpt-4o-mini", "https://api.openai.com/v1/chat/completions"),
-            AiProviderType.Claude => ("claude-3-5-haiku-latest", "https://api.anthropic.com/v1/messages"),
+            AiProviderType.OpenAI => ("gpt-6-luna", "https://api.openai.com/v1/chat/completions"),
+            AiProviderType.Claude => ("claude-haiku-5-5", "https://api.anthropic.com/v1/messages"),
             AiProviderType.Mistral => ("mistral-large-latest", "https://api.mistral.ai/v1/chat/completions"),
-            AiProviderType.Groq => ("llama-3.3-70b-versatile", "https://api.groq.com/openai/v1/chat/completions"),
+            AiProviderType.Groq => ("openai/gpt-oss-20b", "https://api.groq.com/openai/v1/chat/completions"),
             AiProviderType.Ollama => ("qwen3:8b", "http://localhost:11434/api/chat"),
             _ => (string.Empty, string.Empty)
         };

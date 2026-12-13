@@ -56,6 +56,34 @@ namespace PocketMC.Infrastructure.Configuration
         {
             lock (_settingsLock)
             {
+                return LoadCore();
+            }
+        }
+
+        /// <summary>
+        /// Atomically re-parses the settings file, applies <paramref name="mutator"/>, and persists the
+        /// result in a single lock acquisition. Background writers must use this instead of
+        /// Load() + mutate + Save() so they never publish a stale in-memory snapshot that clobbers
+        /// newer on-disk values written by another writer in the meantime.
+        /// </summary>
+        public AppSettings Update(Func<AppSettings, AppSettings> mutator)
+        {
+            if (mutator == null)
+            {
+                throw new ArgumentNullException(nameof(mutator));
+            }
+
+            lock (_settingsLock)
+            {
+                AppSettings baseline = LoadCore();
+                AppSettings updated = mutator(baseline) ?? throw new ArgumentException("The mutator returned null.", nameof(mutator));
+                SaveCore(updated);
+                return updated;
+            }
+        }
+
+        private AppSettings LoadCore()
+        {
                 _secretRecoveryBackupCreated = false;
                 if (!File.Exists(_settingsFilePath))
                 {
@@ -86,8 +114,8 @@ namespace PocketMC.Infrastructure.Configuration
                     }
                     else if (sourceFormatVersion == SettingsDocumentCodec.CurrentFormatVersion)
                     {
+                        // Current-format files are read-only: never re-serialize or rewrite them.
                         _settingsWritesBlocked = false;
-                        previousDocument = sourceDocument;
                         settings = SettingsDocumentCodec.DeserializeFlat(SettingsDocumentCodec.ToLegacyFlat(sourceDocument));
                     }
                     else
@@ -117,7 +145,11 @@ namespace PocketMC.Infrastructure.Configuration
                 }
 
                 settings = Normalize(settings);
-                if (canWrite)
+                // Only legacy-format files are rewritten during Load (migration to the current
+                // sectioned format). Current-format files are read-only: loading never re-serializes,
+                // re-encrypts, or mutates them, so background Load() calls can no longer clobber
+                // newer on-disk values or flip user settings.
+                if (canWrite && sourceFormatVersion < SettingsDocumentCodec.CurrentFormatVersion)
                 {
                     try
                     {
@@ -148,7 +180,6 @@ namespace PocketMC.Infrastructure.Configuration
 
                 UnprotectSecrets(settings);
                 return settings;
-            }
         }
 
         public void Save(AppSettings settings)
@@ -160,6 +191,14 @@ namespace PocketMC.Infrastructure.Configuration
 
             lock (_settingsLock)
             {
+                SaveCore(settings);
+            }
+
+            SettingsSaved?.Invoke(this, CloneSettings(settings));
+        }
+
+        private void SaveCore(AppSettings settings)
+        {
                 if (_settingsWritesBlocked)
                 {
                     throw new InvalidOperationException("Settings writes are disabled because the existing settings file requires recovery or a newer application version.");
@@ -249,10 +288,8 @@ namespace PocketMC.Infrastructure.Configuration
                     throw new InvalidOperationException("Settings were not migrated because the pre-migration backup could not be created.");
                 }
                 WriteSettingsDocument(outputDocument.ToJsonString(SettingsJsonOptions));
-            }
-
-            SettingsSaved?.Invoke(this, CloneSettings(settings));
         }
+
         public string GetPlayitTomlPath(AppSettings? settings = null)
         {
             var effectiveSettings = Normalize(settings == null ? Load() : CloneSettings(settings));
@@ -379,10 +416,6 @@ namespace PocketMC.Infrastructure.Configuration
             settings.CloudBackups ??= new CloudBackupSettings();
             settings.RemoteControl ??= new RemoteControlSettings();
             settings.DiscordRpc ??= new DiscordRpcSettings();
-            if (settings.DiscordRpc.ShowServerAddress && settings.DiscordRpc.ShowVersionAndEngine)
-            {
-                settings.DiscordRpc.ShowVersionAndEngine = false;
-            }
             settings.RemoteControl.Users ??= new System.Collections.Generic.List<RemoteControlUser>();
             foreach (var user in settings.RemoteControl.Users)
             {
@@ -482,23 +515,23 @@ namespace PocketMC.Infrastructure.Configuration
 
             foreach (var key in new System.Collections.Generic.List<string>(settings.AiApiKeys.Keys))
             {
-                string? unprotected = TryUnprotectSetting(settings.AiApiKeys[key], $"AiApiKeys.{key}");
-                if (unprotected == null && !string.IsNullOrEmpty(settings.AiApiKeys[key]))
-                {
-                    settings.AiApiKeys.Remove(key);
-                    continue;
-                }
-
-                settings.AiApiKeys[key] = unprotected ?? string.Empty;
+                // On decrypt failure TryUnprotectSetting returns the original encrypted blob, so a
+                // secret written under another account is preserved (re-persisted on Save) instead
+                // of being silently dropped.
+                settings.AiApiKeys[key] = TryUnprotectSetting(settings.AiApiKeys[key], $"AiApiKeys.{key}") ?? string.Empty;
             }
 
             foreach (var key in new System.Collections.Generic.List<string>(settings.CloudTokens.Keys))
             {
                 var tokenSet = settings.CloudTokens[key];
-                if (tokenSet == null || !TryUnprotectCloudTokenSet(tokenSet, key))
+                if (tokenSet == null)
                 {
                     settings.CloudTokens.Remove(key);
+                    continue;
                 }
+
+                // Retains any undecryptable token blob rather than removing the provider.
+                TryUnprotectCloudTokenSet(tokenSet, key);
             }
         }
 
@@ -515,9 +548,12 @@ namespace PocketMC.Infrastructure.Configuration
             }
             catch (CryptographicException ex)
             {
+                // DPAPI cannot decrypt this value (typically protected under a different Windows
+                // account, or a corrupt payload). Keep the encrypted blob in memory so a later
+                // Save re-persists it unchanged, instead of silently destroying the user's secret.
                 PreserveSettingsForSecretRecovery();
-                _logger?.LogWarning(ex, "Failed to decrypt protected setting {SettingName}. Clearing only that value.", settingName);
-                return null;
+                _logger?.LogWarning(ex, "Could not decrypt protected setting {SettingName}; retaining the encrypted value so it is not lost.", settingName);
+                return value;
             }
         }
 
@@ -579,10 +615,11 @@ namespace PocketMC.Infrastructure.Configuration
             }
             catch (CryptographicException ex)
             {
+                // Retain the encrypted token blobs so a later Save re-persists them unchanged.
+                // Only a truly missing/failed recovery backup blocks writes.
                 PreserveSettingsForSecretRecovery();
-                _logger?.LogWarning(ex, "Failed to decrypt protected setting {SettingName}. Removing that cloud token provider.", settingName);
-                unprotected = null;
-                return false;
+                _logger?.LogWarning(ex, "Could not decrypt cloud token {SettingName}; retaining the encrypted value so it is not lost.", settingName);
+                return true;
             }
         }
     }

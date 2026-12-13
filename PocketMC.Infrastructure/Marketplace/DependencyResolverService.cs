@@ -1,10 +1,15 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using PocketMC.Application.Services.Instances;
 using PocketMC.Domain.Models;
+using PocketMC.Domain.Security;
+using PocketMC.Domain.Storage;
 
 namespace PocketMC.Infrastructure.Marketplace
 {
@@ -35,6 +40,7 @@ namespace PocketMC.Infrastructure.Marketplace
         public string FileName { get; set; } = "";
         public string? Hash { get; set; }
         public string? HashType { get; set; }
+        public string? Sha1Hash { get; set; }
         public string ReleaseType { get; set; } = "release";
         public bool IsAlreadyInstalled { get; set; }
         public bool IsSelected
@@ -52,6 +58,13 @@ namespace PocketMC.Infrastructure.Marketplace
         public string? MatchedMinecraftVersion { get; set; }
         public string? IconUrl { get; set; }
         public string Provider { get; set; } = "";
+        public string? ProjectType { get; set; }
+        public bool IsRoot { get; set; }
+        public string? TargetLocation { get; set; }
+
+        public bool HasMatchedMinecraftVersion => !string.IsNullOrWhiteSpace(MatchedMinecraftVersion);
+        public bool HasError => !string.IsNullOrEmpty(Error);
+        public bool HasWarning => !string.IsNullOrEmpty(Warning);
     }
 
     public class DependencyResolverService
@@ -80,6 +93,174 @@ namespace PocketMC.Infrastructure.Marketplace
             return await ResolveRecursiveAsync(provider, serverDir, rootProjectId, null, mcVersion, loader, results, visited, DependencyType.Required, compat, true);
         }
 
+        /// <summary>
+        /// Resolves dependencies for an already-known marketplace version (e.g. matched via local SHA-1 lookup)
+        /// without re-adding or re-downloading the root file itself.
+        /// </summary>
+        public async Task<List<ResolvedDependency>> ResolveDependenciesForVersionAsync(
+            IAddonProvider provider,
+            string serverDir,
+            MarketplaceVersion rootVersion,
+            string mcVersion,
+            string loader,
+            EngineCompatibility compat)
+        {
+            ArgumentNullException.ThrowIfNull(provider);
+            ArgumentNullException.ThrowIfNull(rootVersion);
+            ArgumentNullException.ThrowIfNull(compat);
+
+            var results = new List<ResolvedDependency>();
+            if (rootVersion.Dependencies == null || rootVersion.Dependencies.Count == 0)
+            {
+                return results;
+            }
+
+            var visited = new HashSet<string>();
+            if (!string.IsNullOrWhiteSpace(rootVersion.ProjectId))
+            {
+                visited.Add(rootVersion.ProjectId.ToLowerInvariant().Trim());
+            }
+
+            string effectiveLoader = string.IsNullOrEmpty(loader) ? (rootVersion.SelectedLoader ?? "") : loader;
+            string effectiveMc = string.IsNullOrEmpty(mcVersion) ? (rootVersion.MatchedMinecraftVersion ?? "") : mcVersion;
+            EngineCompatibility effectiveCompat = compat.SupportsMods || compat.SupportsPlugins || string.IsNullOrEmpty(effectiveLoader)
+                ? compat
+                : new EngineCompatibility(effectiveLoader);
+
+            foreach (var dep in rootVersion.Dependencies)
+            {
+                if (string.IsNullOrWhiteSpace(dep.ProjectId)) continue;
+                if (dep.Type == DependencyType.Incompatible) continue;
+                if (dep.Type == DependencyType.Embedded) continue;
+
+                await ResolveRecursiveAsync(
+                    provider,
+                    serverDir,
+                    dep.ProjectId,
+                    dep.VersionId,
+                    effectiveMc,
+                    effectiveLoader,
+                    results,
+                    visited,
+                    dep.Type,
+                    effectiveCompat,
+                    false);
+            }
+
+            return results;
+        }
+
+        /// <summary>Installs a resolved mod or plugin dependency, validates server compatibility, and registers it in the add-on manifest.</summary>
+        public Task<string> InstallResolvedAddonAsync(
+            MarketplaceFileInstaller installer,
+            string serverDir,
+            ResolvedDependency item,
+            EngineCompatibility compat,
+            string mcVersion,
+            IProgress<DownloadProgress>? progress = null,
+            CancellationToken ct = default) =>
+            InstallResolvedAddonCoreAsync(installer, _manifestService, serverDir, item, compat, mcVersion, progress, ct);
+
+        internal static async Task<string> InstallResolvedAddonCoreAsync(
+            MarketplaceFileInstaller installer,
+            AddonManifestService? manifestService,
+            string serverDir,
+            ResolvedDependency item,
+            EngineCompatibility compat,
+            string mcVersion,
+            IProgress<DownloadProgress>? progress = null,
+            CancellationToken ct = default)
+        {
+            ArgumentNullException.ThrowIfNull(installer);
+            ArgumentNullException.ThrowIfNull(item);
+            ArgumentNullException.ThrowIfNull(compat);
+
+            bool isPlugin = IsPluginResolvedItem(item.ProjectType, item.SelectedLoader, compat);
+            if (isPlugin && !compat.SupportsPlugins)
+            {
+                throw new InvalidOperationException($"{compat.ServerType} servers do not support plugins.");
+            }
+            if (!isPlugin && !compat.SupportsMods)
+            {
+                throw new InvalidOperationException($"{compat.ServerType} servers do not support mods.");
+            }
+
+            string safeFileName = MarketplaceDownloadPolicy.RequireCompatibleFileName(item.FileName, compat, isModpack: false);
+            string subDir = isPlugin ? "plugins" : "mods";
+            string destDir = PathSafety.ValidateContainedPath(serverDir, subDir)
+                ?? throw new InvalidOperationException($"Invalid add-on directory '{subDir}'.");
+            Directory.CreateDirectory(destDir);
+
+            string destFile = PathSafety.ValidateContainedPath(destDir, safeFileName)
+                ?? throw new InvalidOperationException("Unsafe add-on file name.");
+
+            string? oldFileToRemove = null;
+            if (manifestService != null)
+            {
+                var existingEntry = (await manifestService.LoadManifestAsync(serverDir)).Entries
+                    .FirstOrDefault(e =>
+                        e.ProjectId.Equals(item.ProjectId, StringComparison.OrdinalIgnoreCase) &&
+                        e.Provider.Equals(item.Provider, StringComparison.OrdinalIgnoreCase));
+                if (existingEntry != null && !existingEntry.FileName.Equals(safeFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    oldFileToRemove = existingEntry.FileName;
+                }
+            }
+
+            await installer.InstallAsync(item.DownloadUrl, destFile, item.Hash, item.HashType, progress, ct);
+
+            IReadOnlyList<string> metadataWarnings = MarketplaceArchiveInspector.InspectServerCompatibilityWarnings(destFile, isPlugin);
+            if (metadataWarnings.Count > 0)
+            {
+                File.Delete(destFile);
+                throw new InvalidOperationException(metadataWarnings[0]);
+            }
+
+            if (MarketplaceArchiveInspector.IsClientOnlyAddon(destFile))
+            {
+                File.Delete(destFile);
+                throw new InvalidOperationException("Client-side only mods cannot be installed on a server.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(oldFileToRemove))
+            {
+                string? oldPath = PathSafety.ValidateContainedPath(destDir, oldFileToRemove);
+                if (oldPath != null && File.Exists(oldPath))
+                {
+                    File.Delete(oldPath);
+                }
+            }
+
+            if (manifestService != null)
+            {
+                string? loader = string.IsNullOrWhiteSpace(item.SelectedLoader)
+                    ? compat.LoaderName
+                    : item.SelectedLoader.ToLowerInvariant();
+                string? versionLabel = string.IsNullOrWhiteSpace(item.VersionName) ? null : item.VersionName;
+                string normalizedMc = mcVersion == "*" ? "" : mcVersion;
+
+                await manifestService.RegisterInstallAsync(
+                    serverDir,
+                    item.Provider,
+                    item.ProjectId,
+                    item.VersionId ?? string.Empty,
+                    safeFileName,
+                    item.ProjectTitle,
+                    item.IconUrl,
+                    item.ProjectTitle,
+                    item.ClientSide,
+                    item.ServerSide,
+                    item.Hash,
+                    item.HashType,
+                    normalizedMc,
+                    loader,
+                    downloadUrl: item.DownloadUrl,
+                    versionName: versionLabel);
+            }
+
+            return safeFileName;
+        }
+
         private static string FirstCharToUpper(string input)
         {
             if (string.IsNullOrEmpty(input)) return "";
@@ -87,7 +268,7 @@ namespace PocketMC.Infrastructure.Marketplace
             return char.ToUpperInvariant(input[0]) + input[1..];
         }
 
-        private static bool IsFileCompatibleWithEngine(string fileName, EngineCompatibility compat)
+        internal static bool IsFileCompatibleWithEngine(string fileName, EngineCompatibility compat)
         {
             if (string.IsNullOrEmpty(fileName)) return true;
             var fn = fileName.ToLowerInvariant();
@@ -283,6 +464,7 @@ namespace PocketMC.Infrastructure.Marketplace
                 FileName = version.FileName,
                 Hash = version.Hash,
                 HashType = version.HashType,
+                Sha1Hash = version.Sha1Hash,
                 ReleaseType = version.ReleaseType ?? "release",
                 IsAlreadyInstalled = alreadyInstalled,
                 IsSelected = isSelected,
@@ -294,7 +476,10 @@ namespace PocketMC.Infrastructure.Marketplace
                 SelectedLoader = version.SelectedLoader,
                 MatchedMinecraftVersion = version.MatchedMinecraftVersion,
                 IconUrl = version.IconUrl,
-                Provider = provider.Name
+                Provider = provider.Name,
+                ProjectType = version.ProjectType,
+                IsRoot = isRoot,
+                TargetLocation = ResolveTargetLocation(version.ProjectType, version.SelectedLoader, compat)
             };
 
             results.Add(resolved);
@@ -303,7 +488,9 @@ namespace PocketMC.Infrastructure.Marketplace
             {
                 string effectiveLoader = string.IsNullOrEmpty(loader) ? (version.SelectedLoader ?? "") : loader;
                 string effectiveMc = string.IsNullOrEmpty(mcVersion) ? (version.MatchedMinecraftVersion ?? "") : mcVersion;
-                EngineCompatibility effectiveCompat = !string.IsNullOrEmpty(effectiveLoader) ? new EngineCompatibility(effectiveLoader) : compat;
+                EngineCompatibility effectiveCompat = (compat.SupportsMods || compat.SupportsPlugins || string.IsNullOrEmpty(effectiveLoader))
+                    ? compat
+                    : new EngineCompatibility(effectiveLoader);
 
                 foreach (var dep in version.Dependencies)
                 {
@@ -315,6 +502,42 @@ namespace PocketMC.Infrastructure.Marketplace
             }
 
             return results;
+        }
+
+        internal static bool IsPluginResolvedItem(string? projectType, string? selectedLoader, EngineCompatibility compat)
+        {
+            if (!string.IsNullOrWhiteSpace(selectedLoader))
+            {
+                string normalizedLoader = selectedLoader.Trim().ToLowerInvariant();
+                if (normalizedLoader is "paper" or "spigot" or "bukkit" or "purpur" or "folia")
+                {
+                    return true;
+                }
+                if (normalizedLoader is "fabric" or "forge" or "neoforge" or "quilt")
+                {
+                    return false;
+                }
+            }
+
+            if (string.Equals(projectType, "plugin", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return !compat.SupportsMods && compat.SupportsPlugins;
+        }
+
+        private static string? ResolveTargetLocation(string? projectType, string? selectedLoader, EngineCompatibility compat)
+        {
+            if (IsPluginResolvedItem(projectType, selectedLoader, compat))
+            {
+                return "plugins/";
+            }
+            if (string.Equals(projectType, "mod", StringComparison.OrdinalIgnoreCase) || compat.SupportsMods)
+            {
+                return "mods/";
+            }
+            return !string.IsNullOrEmpty(compat.PrimaryAddonSubDir) ? $"{compat.PrimaryAddonSubDir}/" : null;
         }
     }
 }

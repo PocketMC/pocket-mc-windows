@@ -27,6 +27,7 @@ public sealed class SettingsDocumentCodecTests
             WindowBackdrop = "Custom",
             CustomAccentColor = "#123456",
             EnableAiSummarization = false,
+            EnableServerRebootNotifications = false,
             CurseForgeApiKey = "dpapi:v2:protected-curseforge",
             DiscordApiKey = "dpapi:v1:protected-discord"
         };
@@ -38,11 +39,12 @@ public sealed class SettingsDocumentCodecTests
         Assert.Equal(settings.AppRootPath, document["application"]!["appRootPath"]!.GetValue<string>());
         Assert.Equal("Custom", document["appearance"]!["windowBackdrop"]!.GetValue<string>());
         Assert.False(document["ai"]!["enableAiSummarization"]!.GetValue<bool>());
+        Assert.False(document["discord"]!["enableServerRebootNotifications"]!.GetValue<bool>());
         Assert.Equal("dpapi:v2:protected-ai", document["ai"]!["aiApiKeys"]!["Gemini"]!.GetValue<string>());
         Assert.Equal("dpapi:v2:protected-curseforge", document["marketplace"]!["curseForgeApiKey"]!.GetValue<string>());
         Assert.Equal("dpapi:v1:protected-discord", document["discord"]!["discordApiKey"]!.GetValue<string>());
         Assert.Equal(settings.AppRootPath, document[nameof(AppSettings.AppRootPath)]!.GetValue<string>());
-        Assert.Equal(2, document[nameof(AppSettings.SchemaVersion)]!.GetValue<int>());
+        Assert.Equal(3, document[nameof(AppSettings.SchemaVersion)]!.GetValue<int>());
     }
 
     [Fact]

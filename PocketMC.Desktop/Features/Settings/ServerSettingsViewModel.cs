@@ -1,5 +1,6 @@
 using PocketMC.Infrastructure.Configuration;
 using PocketMC.Desktop.Features.Mods;
+using PocketMC.Desktop.Localization;
 using PocketMC.Desktop.Infrastructure;
 using PocketMC.Desktop.Core.Interfaces;
 using PocketMC.Domain.Models;
@@ -109,6 +110,7 @@ namespace PocketMC.Desktop.Features.Settings
         public bool SupportsNether => Profile.SupportsNether;
         public string DisplayNameLabel => Profile.DisplayNameLabel;
         public string DefaultServerPortText => Profile.DefaultServerPort;
+        public string WorldNavLabel => Profile.IsJava ? L.T("World & Data Packs") : L.T("World & Files");
 
         public ICommand SaveCommand { get; }
         public ICommand CancelCommand { get; }
@@ -157,7 +159,7 @@ namespace PocketMC.Desktop.Features.Settings
                 InstanceName = metadata.Name,
                 InstanceDescription = metadata.Description
             };
-            World = new SettingsWorldVM(ServerDir, worldManager, serverConfigurationService, metadata, dialogService, dispatcher, navigationService, serviceProvider, metadata.MinecraftVersion, Profile, () => IsRunning, MarkChanged);
+            World = new SettingsWorldVM(ServerDir, worldManager, serverConfigurationService, metadata, dialogService, dispatcher, navigationService, serviceProvider, metadata.MinecraftVersion, Profile, () => IsRunning, MarkChanged, SyncAdvancedProperty, () => { if (Addons != null) _ = Addons.LoadAddonsAsync(); });
             Performance = new SettingsPerformanceVM(dialogService, MarkChanged);
             Bedrock = new SettingsBedrockVM(Profile, MarkChanged);
             Backups = new SettingsBackupsVM(metadata, ServerDir, backupService, dialogService, dispatcher, () => IsRunning, MarkChanged);
@@ -170,11 +172,14 @@ namespace PocketMC.Desktop.Features.Settings
                 dialogService,
                 () => IsRunning,
                 serviceProvider.GetRequiredService<PocketMC.Infrastructure.Java.JavaProvisioningService>(),
+                _applicationState,
+                (SettingsManager)serviceProvider.GetService(typeof(SettingsManager))!,
                 async (bool isMinecraftUpdate) => 
                 {
                     if (isMinecraftUpdate)
                     {
                         await Addons.UpdateAllAddonsAsync(null, true);
+                        await World.UpdateAllDataPacksAsync(suppressEmptyMessage: true);
                     }
                     ReloadCurrentInstance(serviceProvider);
                 });
@@ -227,7 +232,11 @@ namespace PocketMC.Desktop.Features.Settings
             General.ServerIp = cfg.ServerIp;
             General.GeyserBedrockPort = Metadata.GeyserBedrockPort?.ToString() ?? "19132";
             General.AutoStartWithApp = Metadata.AutoStartWithApp;
+            General.AutoCreatePlayitTunnel = Metadata.AutoCreatePlayitTunnel;
+            General.CustomTunnelAddress = Metadata.CustomTunnelAddress ?? string.Empty;
             Addons.AutoUpdateAddons = Metadata.AutoUpdateAddons;
+            World.AutoUpdateDataPacks = Metadata.AutoUpdateDataPacks;
+            World.AutoUpdateResourcePack = Metadata.AutoUpdateResourcePack;
             General.LoadIcon();
             Bedrock.ServerPortV6 = cfg.ServerPortV6;
             Bedrock.AllowCheats = cfg.AllowCheats;
@@ -277,6 +286,10 @@ namespace PocketMC.Desktop.Features.Settings
             foreach (var kvp in cfg.AllProperties) Advanced.AdvancedProperties.Add(Advanced.CreatePropertyItem(kvp.Key, kvp.Value));
 
             Addons.LoadAddons();
+            Backups.EnableAutomatedBackupRetention = Metadata.EnableAutomatedBackupRetention;
+            Backups.ExcludeManualBackupsFromKeepLimit = Metadata.ExcludeManualBackupsFromKeepLimit;
+            Backups.BackupIntervalHours = Metadata.BackupIntervalHours;
+            Backups.MaxBackupsToKeep = Metadata.MaxBackupsToKeep;
             Backups.CustomBackupDirectory = Metadata.CustomBackupDirectory;
             Backups.LoadBackups();
 
@@ -315,39 +328,65 @@ namespace PocketMC.Desktop.Features.Settings
             }
 
             Addons?.RefreshRunningState();
+            World?.RefreshRunningState();
         }
 
         private void MarkChanged() { if (!IsLoading) HasUnsavedChanges = true; }
 
         private async Task ResolveTunnelAddressAsync(PlayitApiClient client)
         {
+            if (!Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+            {
+                PlayitAddress = Metadata.CustomTunnelAddress.Trim();
+                if (!HasGeyser)
+                {
+                    return;
+                }
+            }
+
             if (!int.TryParse(General.ServerPort, out int port))
             {
-                PlayitAddress = "⚠ Invalid port number.";
-                if (HasGeyser) PlayitBedrockAddress = "⚠ Invalid port number.";
+                PlayitAddress = L.T("⚠ Invalid port number.");
+                if (HasGeyser) PlayitBedrockAddress = L.T("⚠ Invalid port number.");
                 return;
             }
-            PlayitAddress = "⏳ Resolving tunnel...";
-            if (HasGeyser) PlayitBedrockAddress = "⏳ Resolving Bedrock tunnel...";
+            if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+            {
+                PlayitAddress = L.T("⏳ Resolving tunnel...");
+            }
+            if (HasGeyser) PlayitBedrockAddress = L.T("⏳ Resolving Bedrock tunnel...");
             try
             {
                 IReadOnlyList<PortCheckRequest> requests = BuildPortRequestsForSettings(port);
                 PortCheckRequest primaryRequest = requests.FirstOrDefault(IsPrimaryTunnelRequest)
-                    ?? new PortCheckRequest(port, GetDefaultProtocol(Metadata), instanceId: Metadata.Id, instanceName: Metadata.Name, instancePath: ServerDir);
+                    ?? new PortCheckRequest(
+                        port,
+                        GetDefaultProtocol(Metadata),
+                        instanceId: Metadata.Id,
+                        instanceName: Metadata.Name,
+                        instancePath: ServerDir);
                 PortCheckRequest? geyserRequest = requests.FirstOrDefault(IsGeyserBedrockRequest);
 
                 var result = await client.GetTunnelsAsync();
                 if (!result.Success)
                 {
                     string failureText = BuildPlayitFailureText(result);
-                    PlayitAddress = failureText;
+                    if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+                    {
+                        PlayitAddress = failureText;
+                    }
                     if (HasGeyser) PlayitBedrockAddress = failureText;
                     return;
                 }
-                var match = PlayitApiClient.FindTunnelForRequest(result.Tunnels, primaryRequest);
-                PlayitAddress = match != null
-                    ? match.PublicAddress
-                    : $"No {FormatProtocol(primaryRequest.Protocol)} tunnel found for port {primaryRequest.Port}. Please create one.";
+                if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+                {
+                    var match = PlayitApiClient.FindTunnelForRequest(result.Tunnels, primaryRequest);
+                    PlayitAddress = match != null
+                        ? match.PublicAddress
+                        : Metadata.AutoCreatePlayitTunnel
+                            ? L.F("No {0} tunnel found for port {1}. Please create one.", FormatProtocol(primaryRequest.Protocol), primaryRequest.Port)
+                            : L.F("No matching {0} tunnel found (auto-create disabled).", FormatProtocol(primaryRequest.Protocol));
+                }
 
                 if (HasGeyser)
                 {
@@ -366,13 +405,13 @@ namespace PocketMC.Desktop.Features.Settings
                     var bedrockMatch = PlayitApiClient.FindTunnelForRequest(result.Tunnels, geyserRequest);
                     PlayitBedrockAddress = bedrockMatch != null
                         ? bedrockMatch.PublicAddress
-                        : $"No Bedrock UDP tunnel found for port {geyserRequest.Port}. Please create one.";
+                        : L.F("No Bedrock UDP tunnel found for port {0}. Please create one.", geyserRequest.Port);
                 }
             }
             catch
             {
-                PlayitAddress = "⚠ Connection failed. Check your internet.";
-                if (HasGeyser) PlayitBedrockAddress = "⚠ Connection failed. Check your internet.";
+                PlayitAddress = L.T("⚠ Connection failed. Check your internet.");
+                if (HasGeyser) PlayitBedrockAddress = L.T("⚠ Connection failed. Check your internet.");
             }
         }
 
@@ -485,7 +524,7 @@ namespace PocketMC.Desktop.Features.Settings
 
             if (nameChanged && IsRunning)
             {
-                _dialogService.ShowMessage("Cannot Rename", "Cannot rename a running server. Please stop the server first.", DialogType.Warning);
+                _dialogService.ShowMessage(L.T("Cannot Rename"), L.T("Cannot rename a running server. Please stop the server first."), DialogType.Warning);
                 return;
             }
 
@@ -527,6 +566,8 @@ namespace PocketMC.Desktop.Features.Settings
                 ScheduledRebootIntervalHours = int.TryParse(Advanced.ScheduledRebootIntervalHours, out int srh) && srh > 0 ? srh : 24,
                 ScheduledRebootWarning = Advanced.ScheduledRebootWarning,
                 ScheduledRebootWarningSeconds = int.TryParse(Advanced.ScheduledRebootWarningSeconds, out int rws) && rws >= 0 ? rws : 60,
+                EnableAutomatedBackupRetention = Backups.EnableAutomatedBackupRetention,
+                ExcludeManualBackupsFromKeepLimit = Backups.ExcludeManualBackupsFromKeepLimit,
                 BackupIntervalHours = Backups.BackupIntervalHours,
                 MaxBackupsToKeep = Backups.MaxBackupsToKeep,
                 Motd = General.Motd ?? "",
@@ -562,20 +603,56 @@ namespace PocketMC.Desktop.Features.Settings
                     cfg.AdvancedProperties[item.Key] = item.Value;
             }
 
-            Metadata.GeyserBedrockPort = int.TryParse(General.GeyserBedrockPort, out int gPort) ? gPort : 19132;
+            if (!ServerConfigurationService.TryValidateConfiguration(cfg, out string? validationError))
+            {
+                _dialogService.ShowMessage(L.T("Invalid Settings"), validationError!, DialogType.Error);
+                return;
+            }
+
+            Metadata.GeyserBedrockPort = int.TryParse(General.GeyserBedrockPort, out int gPort) && gPort is >= 1 and <= 65535
+                ? gPort
+                : 19132;
             Metadata.Name = General.InstanceName;
             Metadata.Description = General.InstanceDescription;
             Metadata.AutoStartWithApp = General.AutoStartWithApp;
+            Metadata.AutoCreatePlayitTunnel = General.AutoCreatePlayitTunnel;
+            Metadata.CustomTunnelAddress = !Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(General.CustomTunnelAddress)
+                ? General.CustomTunnelAddress.Trim()
+                : null;
             Metadata.AutoUpdateAddons = Addons.AutoUpdateAddons;
+            Metadata.AutoUpdateDataPacks = World.AutoUpdateDataPacks;
+            Metadata.AutoUpdateResourcePack = World.AutoUpdateResourcePack;
             Metadata.CustomBackupDirectory = Backups.CustomBackupDirectory;
+            Metadata.EnableAutomatedBackupRetention = Backups.EnableAutomatedBackupRetention;
+            Metadata.ExcludeManualBackupsFromKeepLimit = Backups.ExcludeManualBackupsFromKeepLimit;
             Metadata.BackupIntervalHours = Backups.BackupIntervalHours;
             Metadata.MaxBackupsToKeep = Backups.MaxBackupsToKeep;
 
-            _serverConfigurationService.Save(Metadata, currentServerDir, cfg);
             if (Advanced.IsRawServerPropertiesDirty)
             {
+                // Persist metadata changes without overwriting raw properties, then commit raw properties
+                // and reload structured GUI fields so both views remain synchronized.
+                _serverConfigurationService.SaveMetadataOnly(Metadata, currentServerDir, cfg);
                 _serverConfigurationService.SaveRawProperties(currentServerDir, Advanced.RawServerProperties);
                 Advanced.ClearDirtyRaw();
+                LoadAll(_playitApiClient);
+            }
+            else
+            {
+                _serverConfigurationService.Save(Metadata, currentServerDir, cfg);
+                Advanced.LoadRawProperties();
+            }
+            if (!Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+            {
+                _applicationState.SetTunnelAddress(Metadata.Id, Metadata.CustomTunnelAddress);
+            }
+            else if (!Metadata.AutoCreatePlayitTunnel)
+            {
+                _applicationState.ClearTunnelAddress(Metadata.Id);
+            }
+            if (_playitApiClient != null)
+            {
+                _ = ResolveTunnelAddressAsync(_playitApiClient);
             }
 
             if (IsRunning)
@@ -588,7 +665,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
 
             HasUnsavedChanges = false;
-            _dialogService.ShowMessage("Saved", "Configurations saved successfully.");
+            _dialogService.ShowMessage(L.T("Saved"), L.T("Configurations saved successfully."));
         }
 
         private async Task CancelAsync()
@@ -598,5 +675,12 @@ namespace PocketMC.Desktop.Features.Settings
         }
 
         public void Dispose() => _lifecycleService.OnInstanceStateChanged -= _instanceStateChangedHandler;
+    
+        private void SyncAdvancedProperty(string key, string value)
+        {
+            var item = Advanced.AdvancedProperties.FirstOrDefault(p => p.Key == key);
+            if (item == null) Advanced.AdvancedProperties.Add(Advanced.CreatePropertyItem(key, value));
+            else item.Value = value;
+        }
     }
 }

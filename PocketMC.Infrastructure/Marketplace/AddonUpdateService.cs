@@ -189,8 +189,19 @@ namespace PocketMC.Infrastructure.Marketplace
 
             string safeLatestFileName = MarketplaceDownloadPolicy.RequireCompatibleFileName(updateInfo.LatestFileName, compat);
 
-            string? destDir = PathSafety.ValidateContainedPath(serverDir, compat.PrimaryAddonSubDir)
-                ?? throw new InvalidOperationException($"Invalid add-on directory '{compat.PrimaryAddonSubDir}'.");
+            var oldManifest = await _manifestService.LoadManifestAsync(serverDir);
+            var oldEntry = oldManifest.Entries.FirstOrDefault(e => e.ProjectId == projectId && e.Provider == providerName);
+
+            bool isPluginUpdate = compat.SupportsPlugins && (
+                (oldEntry != null && DependencyResolverService.IsPluginResolvedItem(null, oldEntry.Loader, compat)) ||
+                (!string.IsNullOrWhiteSpace(oldFileName) &&
+                 File.Exists(Path.Combine(serverDir, "plugins", Path.GetFileName(oldFileName)))));
+            string targetSubDir = isPluginUpdate
+                ? "plugins"
+                : (compat.SupportsMods ? "mods" : compat.PrimaryAddonSubDir);
+
+            string? destDir = PathSafety.ValidateContainedPath(serverDir, targetSubDir)
+                ?? throw new InvalidOperationException($"Invalid add-on directory '{targetSubDir}'.");
             if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
 
             string newFilePath = PathSafety.ValidateContainedPath(destDir, safeLatestFileName)
@@ -203,28 +214,11 @@ namespace PocketMC.Infrastructure.Marketplace
                 progress,
                 cancellationToken);
 
-            // Delete old file if it has a different name
-            if (!string.Equals(oldFileName, safeLatestFileName, StringComparison.OrdinalIgnoreCase))
-            {
-                string safeOldFileName = MarketplaceFileNameSanitizer.RequireSafeFileName(oldFileName);
-                string? oldFilePath = PathSafety.ValidateContainedPath(destDir, safeOldFileName);
-                if (File.Exists(oldFilePath))
-                {
-                    try { File.Delete(oldFilePath); }
-                    catch (Exception ex)
-                    {
-                        _logger.LogDebug(ex, "Best-effort cleanup could not delete old add-on file {OldFilePath}.", oldFilePath);
-                    }
-                }
-            }
-
             // Update manifest entry preserving or refreshing display metadata
             string? iconUrl = null;
             string? displayName = null;
             string? projectTitle = updateInfo.ProjectTitle;
 
-            var oldManifest = await _manifestService.LoadManifestAsync(serverDir);
-            var oldEntry = oldManifest.Entries.FirstOrDefault(e => e.ProjectId == projectId && e.Provider == providerName);
             if (oldEntry != null)
             {
                 iconUrl = oldEntry.IconUrl;
@@ -242,8 +236,23 @@ namespace PocketMC.Infrastructure.Marketplace
                 fileHash: updateInfo.Hash,
                 fileHashType: updateInfo.HashType,
                 minecraftVersion: null,
-                loader: compat.LoaderName,
+                loader: isPluginUpdate ? "spigot" : compat.LoaderName,
                 downloadUrl: updateInfo.LatestDownloadUrl);
+
+            // Only retire the previous jar once the manifest points at the new one.
+            if (!string.Equals(oldFileName, safeLatestFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                string safeOldFileName = MarketplaceFileNameSanitizer.RequireSafeFileName(oldFileName);
+                string? oldFilePath = PathSafety.ValidateContainedPath(destDir, safeOldFileName);
+                if (File.Exists(oldFilePath))
+                {
+                    try { File.Delete(oldFilePath); }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Best-effort cleanup could not delete old add-on file {OldFilePath}.", oldFilePath);
+                    }
+                }
+            }
         }
 
         private IAddonProvider? GetProvider(string providerName)

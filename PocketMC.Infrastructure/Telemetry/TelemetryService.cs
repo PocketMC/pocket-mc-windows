@@ -50,11 +50,16 @@ public sealed class TelemetryService : ITelemetryService, IDisposable
         _logger.LogInformation("Initializing TelemetryService...");
         var settings = _settingsManager.Load();
 
-        // Ensure Client ID exists
+        // Ensure Client ID exists. Use the atomic Update primitive so the mutation is parsed and
+        // persisted against the current on-disk file, never a stale in-memory snapshot.
         if (settings.TelemetryClientId == null || settings.TelemetryClientId == Guid.Empty)
         {
-            settings.TelemetryClientId = Guid.NewGuid();
-            _settingsManager.Save(settings);
+            AppSettings withClientId = _settingsManager.Update(s =>
+            {
+                s.TelemetryClientId = Guid.NewGuid();
+                return s;
+            });
+            settings = _settingsManager.Load();
             _logger.LogInformation("Generated new Telemetry ClientId: {ClientId}", settings.TelemetryClientId);
         }
 
@@ -243,10 +248,13 @@ public sealed class TelemetryService : ITelemetryService, IDisposable
             using var response = await PostTelemetryAsJsonAsync(client, "/api/telemetry/install", payload, _cts.Token);
             if (response.IsSuccessStatusCode)
             {
-                // Preserve preferences changed while the network request was in flight.
-                settings = _settingsManager.Load();
-                settings.HasReportedInstall = true;
-                _settingsManager.Save(settings);
+                // Mark the install as reported against the current on-disk file so preferences
+                // changed while the network request was in flight are never clobbered.
+                _settingsManager.Update(s =>
+                {
+                    s.HasReportedInstall = true;
+                    return s;
+                });
                 _logger.LogInformation("Installation/upgrade reported successfully.");
             }
             else

@@ -229,6 +229,12 @@ public sealed class InstanceExportServiceTests : IDisposable
             BackupIntervalHours = 6,
             MaxBackupsToKeep = 4,
             LastBackupTime = new DateTime(2026, 5, 29, 8, 0, 0, DateTimeKind.Utc),
+            LastScheduledRebootTime = new DateTime(2026, 5, 29, 9, 0, 0, DateTimeKind.Utc),
+            SimpleVoiceChatDetected = true,
+            SimpleVoiceChatTunnelId = "tun_123",
+            SimpleVoiceChatStatus = "TunnelActive",
+            PinnedAt = new DateTime(2026, 5, 28, 12, 0, 0, DateTimeKind.Utc),
+            IsHidden = true,
             CustomBackupDirectory = customBackupDirectory
         };
         WriteFile(instanceRoot, ".pocket-mc.json", JsonSerializer.Serialize(sourceMetadata));
@@ -251,6 +257,12 @@ public sealed class InstanceExportServiceTests : IDisposable
         InstanceMetadata exportedMetadata = ReadMetadata(archive);
         Assert.Equal(Guid.Empty, exportedMetadata.Id);
         Assert.Null(exportedMetadata.LastBackupTime);
+        Assert.Null(exportedMetadata.LastScheduledRebootTime);
+        Assert.False(exportedMetadata.SimpleVoiceChatDetected);
+        Assert.Null(exportedMetadata.SimpleVoiceChatTunnelId);
+        Assert.Null(exportedMetadata.SimpleVoiceChatStatus);
+        Assert.Null(exportedMetadata.PinnedAt);
+        Assert.False(exportedMetadata.IsHidden);
         Assert.Null(exportedMetadata.CustomBackupDirectory);
         Assert.Equal(6, exportedMetadata.BackupIntervalHours);
         Assert.Equal(4, exportedMetadata.MaxBackupsToKeep);
@@ -401,6 +413,52 @@ public sealed class InstanceExportServiceTests : IDisposable
             Assert.NotNull(restored.ProviderIdentities);
             Assert.Equal(original.ProviderIdentities.Count, restored.ProviderIdentities.Count);
         }
+    }
+
+    [Fact]
+    public async Task ExportAsync_RejectsASecondExportWhileOneIsRunning()
+    {
+        string instanceRoot = Path.Combine(_root, "busy-instance");
+        Directory.CreateDirectory(instanceRoot);
+        WriteFile(instanceRoot, "server.jar", "server binary");
+        WriteFile(instanceRoot, @"world\level.dat", "level");
+        var service = CreateService();
+
+        using var started = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var request = new InstanceExportRequest
+        {
+            Metadata = new InstanceMetadata { Name = "Busy", ServerType = "Paper", MinecraftVersion = "1.20.4" },
+            InstancePath = instanceRoot,
+            DestinationZipPath = Path.Combine(_root, "busy-1.zip")
+        };
+
+        Task<InstanceExportResult> first = Task.Run(() => service.ExportAsync(request, new BlockingProgress(() =>
+        {
+            started.Set();
+            release.Wait(TimeSpan.FromSeconds(10));
+        })));
+
+        Assert.True(started.Wait(TimeSpan.FromSeconds(10)));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.ExportAsync(new InstanceExportRequest
+        {
+            Metadata = request.Metadata,
+            InstancePath = instanceRoot,
+            DestinationZipPath = Path.Combine(_root, "busy-2.zip")
+        }));
+
+        release.Set();
+        await first;
+        Assert.False(service.IsActive);
+    }
+
+    private sealed class BlockingProgress : IProgress<InstanceTransferProgress>
+    {
+        private readonly Action _onReport;
+
+        public BlockingProgress(Action onReport) => _onReport = onReport;
+
+        public void Report(InstanceTransferProgress value) => _onReport();
     }
 
     private static InstanceExportService CreateService() =>

@@ -1,5 +1,6 @@
 ﻿using PocketMC.Desktop.Infrastructure;
 using System;
+using PocketMC.Desktop.Localization;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -74,7 +75,30 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         public async Task EnsureTunnelFlowAsync(InstanceCardViewModel vm)
         {
+            InstanceMetadata metadata = _registry.GetById(vm.Id) ?? vm.Metadata;
+            bool autoCreate = metadata.AutoCreatePlayitTunnel;
+            bool hasCustomAddress = !autoCreate && !string.IsNullOrWhiteSpace(metadata.CustomTunnelAddress);
+
+            if (hasCustomAddress)
+            {
+                string customAddress = metadata.CustomTunnelAddress!.Trim();
+                _applicationState.SetTunnelAddress(vm.Id, customAddress);
+                _dispatcher.Invoke(() =>
+                {
+                    vm.TunnelAddress = customAddress;
+                    vm.NumericTunnelAddress = null;
+                    vm.ClearPortIssue();
+                });
+            }
+
             if (!_applicationState.IsConfigured || !File.Exists(_applicationState.GetPlayitExecutablePath()))
+            {
+                return;
+            }
+
+            if (!autoCreate &&
+                _playitAgentService.State != PlayitAgentState.Connected &&
+                _playitAgentService.State != PlayitAgentState.Starting)
             {
                 return;
             }
@@ -89,7 +113,9 @@ namespace PocketMC.Desktop.Features.Tunnel
 
             try
             {
-                IReadOnlyList<PortCheckRequest> requests = BuildTunnelRequests(vm);
+                IReadOnlyList<PortCheckRequest> requests = BuildTunnelRequests(vm)
+                    .Where(request => !hasCustomAddress || IsGeyserBedrockRequest(request))
+                    .ToArray();
                 if (requests.Count == 0)
                 {
                     _logger.LogDebug("Skipping tunnel resolution for {InstanceName} because no tunnel-relevant ports could be resolved.", vm.Name);
@@ -100,7 +126,10 @@ namespace PocketMC.Desktop.Features.Tunnel
                 {
                     vm.SetTunnelResolving(true);
                 });
-                EnsurePlayitAgentRunning();
+                if (autoCreate)
+                {
+                    EnsurePlayitAgentRunning();
+                }
 
                 foreach (PortCheckRequest request in requests)
                 {
@@ -114,7 +143,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                         _dispatcher.Invoke(() => vm.SetBedrockLocalPort(request.Port));
                     }
 
-                    TunnelResolutionResult resolution = await ResolveTunnelWithWarmupAsync(request);
+                    TunnelResolutionResult resolution = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: autoCreate);
 
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found)
                     {
@@ -154,10 +183,13 @@ namespace PocketMC.Desktop.Features.Tunnel
                     }
                     else if (resolution.Status == TunnelResolutionResult.TunnelStatus.AgentOffline)
                     {
-                        PortCheckResult? result = resolution.ToPortCheckResult(request);
-                        if (result != null)
+                        if (autoCreate)
                         {
-                            _portRecoveryService.Recommend(result);
+                            PortCheckResult? result = resolution.ToPortCheckResult(request);
+                            if (result != null)
+                            {
+                                _portRecoveryService.Recommend(result);
+                            }
                         }
 
                         _logger.LogInformation("Playit agent is not ready yet for instance {InstanceName}.", vm.Name);
@@ -171,6 +203,16 @@ namespace PocketMC.Desktop.Features.Tunnel
                                 AppDialog.ShowError("Tunnel Creation Failed",
                                     TunnelCreateResult.MapCreateError(resolution.CreateErrorCode)));
                         }
+
+                        if (!autoCreate && !resolution.IsTokenInvalid)
+                        {
+                            _logger.LogDebug(
+                                "Skipping automatic tunnel creation for {InstanceName} on port {Port} because auto tunnel generation is disabled.",
+                                vm.Name,
+                                request.Port);
+                            continue;
+                        }
+
                         HandleResolutionError(vm.Name, request, resolution);
                     }
                 }
@@ -211,11 +253,23 @@ namespace PocketMC.Desktop.Features.Tunnel
 
             bool applyBeforeStart = isBeforeLaunch || !vm.IsRunning;
             PortCheckRequest request = BuildSimpleVoiceChatRequest(metadata, instancePath, detection);
+            if (!metadata.AutoCreatePlayitTunnel &&
+                _playitAgentService.State != PlayitAgentState.Connected &&
+                _playitAgentService.State != PlayitAgentState.Starting)
+            {
+                return true;
+            }
+
             TunnelResolutionResult existing = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: false);
             if (existing.Status == TunnelResolutionResult.TunnelStatus.Found &&
                 !string.IsNullOrWhiteSpace(existing.PublicAddress))
             {
                 ApplySimpleVoiceChatTunnel(vm, request, existing, isBeforeStart: applyBeforeStart);
+                return true;
+            }
+
+            if (!metadata.AutoCreatePlayitTunnel)
+            {
                 return true;
             }
 
@@ -284,11 +338,23 @@ namespace PocketMC.Desktop.Features.Tunnel
             }
 
             PortCheckRequest request = BuildSimpleVoiceChatRequest(metadata, instancePath, detection);
+            if (!metadata.AutoCreatePlayitTunnel &&
+                _playitAgentService.State != PlayitAgentState.Connected &&
+                _playitAgentService.State != PlayitAgentState.Starting)
+            {
+                return true;
+            }
+
             TunnelResolutionResult existing = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: false);
             if (existing.Status == TunnelResolutionResult.TunnelStatus.Found &&
                 !string.IsNullOrWhiteSpace(existing.PublicAddress))
             {
                 ApplySimpleVoiceChatTunnel(metadata, request, existing, isBeforeStart: true);
+                return true;
+            }
+
+            if (!metadata.AutoCreatePlayitTunnel)
+            {
                 return true;
             }
 
@@ -440,7 +506,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             return lastResult ?? new TunnelResolutionResult
             {
                 Status = TunnelResolutionResult.TunnelStatus.Error,
-                ErrorMessage = "Tunnel resolution did not complete."
+                ErrorMessage = L.T("Tunnel resolution did not complete.")
             };
         }
 
@@ -653,12 +719,21 @@ namespace PocketMC.Desktop.Features.Tunnel
                 return;
             }
 
-            EnsurePlayitAgentRunning();
+            bool allowAutoCreate = metadata.AutoCreatePlayitTunnel;
+            if (allowAutoCreate)
+            {
+                EnsurePlayitAgentRunning();
+            }
+            else if (_playitAgentService.State != PlayitAgentState.Connected &&
+                     _playitAgentService.State != PlayitAgentState.Starting)
+            {
+                return;
+            }
 
             SimpleVoiceChatDetection detection = _voiceChatDetector.Detect(instancePath);
             PortCheckRequest request = BuildSimpleVoiceChatRequest(metadata, instancePath, detection);
 
-            TunnelResolutionResult resolution = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: true);
+            TunnelResolutionResult resolution = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: allowAutoCreate);
 
             // 4. Apply tunnel address if resolved/created successfully
             if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found ||
@@ -737,7 +812,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if (_playitAgentService.IsRunning) return;
             if (_playitAgentService.State == PlayitAgentState.Connected) return;
-            if (_playitAgentService.State is PlayitAgentState.AwaitingSetupCode or PlayitAgentState.ProvisioningAgent or PlayitAgentState.Starting) return;
+            if (_playitAgentService.State is PlayitAgentState.AwaitingSetupCode or PlayitAgentState.ProvisioningAgent or PlayitAgentState.Starting or PlayitAgentState.CheckingRuntime or PlayitAgentState.UpdatingRuntime) return;
             _playitAgentService.Start();
         }
 

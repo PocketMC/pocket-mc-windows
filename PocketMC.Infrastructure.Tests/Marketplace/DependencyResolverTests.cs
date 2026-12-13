@@ -304,6 +304,132 @@ namespace PocketMC.Infrastructure.Tests.Marketplace
             Assert.NotNull(root.Error);
             Assert.Equal("No compatible Any version found.", root.Error);
         }
+
+        [Fact]
+        public async Task ResolveDependenciesForVersionAsync_ResolvesMissingDepsWithoutReaddingRoot()
+        {
+            var provider = new MockProvider();
+            provider.Versions["dep-b"] = new MarketplaceVersion
+            {
+                ProjectId = "dep-b",
+                ProjectTitle = "Dep B",
+                FileName = "dep-b.jar",
+                DownloadUrl = "https://example.com/dep-b.jar",
+                ProjectType = "mod"
+            };
+            provider.Versions["opt-c"] = new MarketplaceVersion
+            {
+                ProjectId = "opt-c",
+                ProjectTitle = "Opt C",
+                FileName = "opt-c.jar",
+                DownloadUrl = "https://example.com/opt-c.jar",
+                ProjectType = "plugin"
+            };
+
+            var rootVersion = new MarketplaceVersion
+            {
+                Id = "v1",
+                ProjectId = "root-a",
+                ProjectTitle = "Root A",
+                FileName = "root-a.jar",
+                SelectedLoader = "forge",
+                MatchedMinecraftVersion = "1.20.1",
+                Dependencies = new List<MarketplaceDependency>
+                {
+                    new() { ProjectId = "dep-b", Type = DependencyType.Required },
+                    new() { ProjectId = "opt-c", Type = DependencyType.Optional }
+                }
+            };
+
+            var resolver = new DependencyResolverService(new AddonManifestService());
+            var compat = new EngineCompatibility("Mohist");
+
+            var results = await resolver.ResolveDependenciesForVersionAsync(provider, "dummy_dir", rootVersion, "1.20.1", "forge", compat);
+
+            Assert.DoesNotContain(results, r => r.ProjectId == "root-a");
+            var modDep = Assert.Single(results, r => r.ProjectId == "dep-b");
+            Assert.Equal("mods/", modDep.TargetLocation);
+            Assert.True(modDep.IsSelected);
+
+            var pluginDep = Assert.Single(results, r => r.ProjectId == "opt-c");
+            Assert.Equal("plugins/", pluginDep.TargetLocation);
+        }
+
+        [Fact]
+        public async Task ResolveAsync_PaperChildDependency_PreservesPaperLoaderCandidates()
+        {
+            var requestedLoaders = new List<IReadOnlyList<string>>();
+            var provider = new LoaderCapturingProvider(requestedLoaders);
+            provider.Versions["root-plugin"] = new MarketplaceVersion
+            {
+                Id = "v-root",
+                ProjectId = "root-plugin",
+                ProjectTitle = "VeinMiner Enchantment",
+                FileName = "veinminer-enchantment.jar",
+                DownloadUrl = "https://example.com/veinminer-enchantment.jar",
+                SelectedLoader = "paper",
+                ProjectType = "mod",
+                Dependencies = new List<MarketplaceDependency>
+                {
+                    new() { ProjectId = "paper-only-dep", Type = DependencyType.Required }
+                }
+            };
+            provider.Versions["paper-only-dep"] = new MarketplaceVersion
+            {
+                Id = "v-dep",
+                ProjectId = "paper-only-dep",
+                ProjectTitle = "VeinMiner",
+                FileName = "veinminer-paper.jar",
+                DownloadUrl = "https://example.com/veinminer-paper.jar",
+                SelectedLoader = "paper",
+                ProjectType = "mod"
+            };
+
+            var resolver = new DependencyResolverService(new AddonManifestService());
+            var paperCompat = new EngineCompatibility("Paper");
+
+            var results = await resolver.ResolveAsync(provider, "dummy_dir", "root-plugin", "1.21.1", paperCompat.LoaderName, paperCompat);
+
+            Assert.Equal(2, results.Count);
+            Assert.All(results, r => Assert.Null(r.Error));
+            Assert.Equal(2, requestedLoaders.Count);
+            Assert.Contains("paper", requestedLoaders[1]);
+        }
+
+        [Fact]
+        public void IsPluginResolvedItem_HybridMohistRoutesSpigotLoaderToPluginsEvenWhenProjectTypeIsMod()
+        {
+            var mohist = new EngineCompatibility("Mohist");
+
+            Assert.True(DependencyResolverService.IsPluginResolvedItem("mod", "spigot", mohist));
+            Assert.True(DependencyResolverService.IsPluginResolvedItem("mod", "paper", mohist));
+            Assert.True(DependencyResolverService.IsPluginResolvedItem("mod", "bukkit", mohist));
+            Assert.False(DependencyResolverService.IsPluginResolvedItem("mod", "forge", mohist));
+            Assert.True(DependencyResolverService.IsPluginResolvedItem("plugin", null, mohist));
+        }
+
+        private sealed class LoaderCapturingProvider(List<IReadOnlyList<string>> calls) : IAddonProvider
+        {
+            public string Name => "Mock";
+            public Dictionary<string, MarketplaceVersion> Versions { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            public Task<MarketplaceVersion?> GetLatestVersionAsync(string projectId, string mcVersion, string loader) =>
+                GetLatestVersionAsync(projectId, mcVersion, new[] { loader });
+
+            public Task<MarketplaceVersion?> GetLatestVersionAsync(string projectId, string mcVersion, IReadOnlyList<string> loaderCandidates)
+            {
+                calls.Add(loaderCandidates);
+                if (Versions.TryGetValue(projectId, out var v) &&
+                    (string.IsNullOrEmpty(v.SelectedLoader) || loaderCandidates.Contains(v.SelectedLoader, StringComparer.OrdinalIgnoreCase)))
+                {
+                    return Task.FromResult<MarketplaceVersion?>(v);
+                }
+                return Task.FromResult<MarketplaceVersion?>(null);
+            }
+
+            public Task<MarketplaceVersion?> GetVersionByIdAsync(string versionId) => Task.FromResult<MarketplaceVersion?>(null);
+            public Task<MarketplaceProjectInfo?> GetProjectInfoAsync(string projectId) => Task.FromResult<MarketplaceProjectInfo?>(null);
+        }
     }
 }
 

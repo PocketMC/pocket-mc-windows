@@ -307,6 +307,87 @@ public sealed class CurseForgeServiceSecurityTests
 
         Assert.Empty(hits);
     }
+
+    [Fact]
+    public async Task DataPackRequest_DualFormatProject_SelectsZipNotJar()
+    {
+        CurseForgeService service = CreateService("""
+        [
+          {
+            "id": 301,
+            "modId": 200,
+            "displayName": "Mod Jar",
+            "fileName": "coolmod-fabric-1.21.1.jar",
+            "downloadUrl": "https://cdn.example/coolmod-fabric-1.21.1.jar",
+            "gameVersions": ["1.21.1", "Fabric"],
+            "releaseType": 1
+          },
+          {
+            "id": 302,
+            "modId": 200,
+            "displayName": "Data Pack Zip",
+            "fileName": "coolmod-datapack-1.21.1.zip",
+            "downloadUrl": "https://cdn.example/coolmod-datapack-1.21.1.zip",
+            "gameVersions": ["1.21.1"],
+            "releaseType": 1
+          }
+        ]
+        """);
+
+        MarketplaceVersion? dpVersion = await ((IAddonProvider)service)
+            .GetLatestVersionAsync("200", "1.21.1", new[] { "datapack" });
+        MarketplaceVersion? modVersion = await ((IAddonProvider)service)
+            .GetLatestVersionAsync("200", "1.21.1", new[] { "fabric" });
+
+        Assert.NotNull(dpVersion);
+        Assert.Equal("coolmod-datapack-1.21.1.zip", dpVersion.FileName);
+        Assert.NotNull(modVersion);
+        Assert.Equal("coolmod-fabric-1.21.1.jar", modVersion.FileName);
+    }
+
+    [Fact]
+    public async Task SearchAsync_PopulatesProjectIdAndSlug_AndFallsBackToMinorVersionForDataPacks()
+    {
+        var appState = new ApplicationState();
+        appState.ApplySettings(new AppSettings { CurseForgeApiKey = "valid-key" });
+        var requestedUris = new List<string>();
+
+        var client = new HttpClient(new MarketplaceDelegateHttpMessageHandler((request, _) =>
+        {
+            string uri = request.RequestUri?.ToString() ?? "";
+            requestedUris.Add(uri);
+            if (uri.Contains("gameVersion=1.21.1", StringComparison.Ordinal))
+            {
+                return MarketplaceHttpResponses.Json("""{ "data": [] }""");
+            }
+            return MarketplaceHttpResponses.Json("""
+            {
+              "data": [
+                {
+                  "id": 999888,
+                  "name": "Terralith CF",
+                  "slug": "terralith",
+                  "summary": "Biome overhaul",
+                  "downloadCount": 12345
+                }
+              ]
+            }
+            """);
+        }))
+        {
+            BaseAddress = new Uri("https://api.curseforge.com")
+        };
+
+        var service = new CurseForgeService(appState, client, new Moq.Mock<ICurseForgeApiKeyDialogService>().Object);
+        var hits = await service.SearchAsync("6945", "1.21.1", "");
+
+        var hit = Assert.Single(hits);
+        Assert.Equal("999888", hit.ProjectId);
+        Assert.Equal("terralith", hit.Slug);
+        Assert.Equal(2, requestedUris.Count);
+        Assert.Contains("gameVersion=1.21.1", requestedUris[0]);
+        Assert.Contains("gameVersion=1.21", requestedUris[1]);
+    }
 }
 
 

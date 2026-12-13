@@ -15,11 +15,13 @@ namespace PocketMC.Domain.Models
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
         public DateTime? LastPlayedAt { get; set; }
         public DateTime? PinnedAt { get; set; }
+        public bool IsHidden { get; set; } = false;
         public int MinRamMb { get; set; } = 1024;
         public int MaxRamMb { get; set; } = 4096;
 
         // Backup configuration
-        // Backup configuration
+        public bool EnableAutomatedBackupRetention { get; set; } = true;
+        public bool ExcludeManualBackupsFromKeepLimit { get; set; } = false;
         public int BackupIntervalHours { get; set; } = 0; // 0 = manual only
         public int MaxBackupsToKeep { get; set; } = 10;
         public DateTime? LastBackupTime { get; set; }
@@ -66,6 +68,12 @@ namespace PocketMC.Domain.Models
         /// <summary>When true, automatically check and update marketplace addons when the server starts.</summary>
         public bool AutoUpdateAddons { get; set; } = false;
 
+        /// <summary>When true, automatically check and update marketplace data packs when the server starts.</summary>
+        public bool AutoUpdateDataPacks { get; set; } = false;
+
+        /// <summary>When true, automatically check and update the configured server resource pack when the server starts.</summary>
+        public bool AutoUpdateResourcePack { get; set; } = false;
+
         /// <summary>When true, this instance was created from a Modpack. Addon lifecycle and instance updates are disabled.</summary>
         public bool IsModpack { get; set; } = false;
 
@@ -75,7 +83,51 @@ namespace PocketMC.Domain.Models
         // Custom backup destination (added for local backup routing)
         public string? CustomBackupDirectory { get; set; } = null;
 
+        // Playit & custom tunnel configuration
+        /// <summary>When true (default), PocketMC automatically manages and creates Playit.gg tunnels for this instance.</summary>
+        public bool AutoCreatePlayitTunnel { get; set; } = true;
+
+        /// <summary>Optional custom public address assigned to this instance when auto tunnel generation is disabled.</summary>
+        public string? CustomTunnelAddress { get; set; }
+
         [System.Text.Json.Serialization.JsonIgnore]
         public EngineCompatibility Compatibility => new EngineCompatibility(ServerType);
+
+        /// <summary>
+        /// Creates a shallow copy of this metadata snapshot (all fields on <see cref="InstanceMetadata"/>
+        /// are immutable values/strings/dates).
+        /// </summary>
+        public InstanceMetadata Clone() => (InstanceMetadata)MemberwiseClone();
+
+        /// <summary>
+        /// Clears machine-local mutable runtime/status fields (backup timestamps, reboot timestamps,
+        /// play timestamps, and runtime tunnel/voice-chat state) while preserving portable server configuration.
+        /// </summary>
+        public void ClearRuntimeState()
+        {
+            LastPlayedAt = null;
+            LastBackupTime = null;
+            LastScheduledRebootTime = null;
+
+            SimpleVoiceChatDetected = false;
+            SimpleVoiceChatPort = null;
+            SimpleVoiceChatTunnelId = null;
+            SimpleVoiceChatTunnelAddress = null;
+            SimpleVoiceChatNumericTunnelAddress = null;
+            SimpleVoiceChatConfigPath = null;
+            SimpleVoiceChatVoiceHost = null;
+            SimpleVoiceChatPromptDismissed = false;
+            SimpleVoiceChatLastWarning = null;
+            SimpleVoiceChatStatus = null;
+        }
+
+        /// <summary>
+        /// Clears per-installation UI presentation state (dashboard pin/hide state).
+        /// </summary>
+        public void ClearLocalUiState()
+        {
+            PinnedAt = null;
+            IsHidden = false;
+        }
     }
 }

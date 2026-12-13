@@ -28,6 +28,9 @@ public sealed class ConsoleLogHistoryService
     public const string LastSessionLogName = PocketMC.Domain.Models.LogConstants.LastSessionLogName;
     public const string LegacySessionLogName = PocketMC.Domain.Models.LogConstants.LegacySessionLogName;
 
+    /// <summary>Maximum timestamped session archives kept under logs/sessions/; oldest are pruned on rotation.</summary>
+    public const int MaxSessionArchives = 20;
+
     private readonly ILogger<ConsoleLogHistoryService> _logger;
 
     public ConsoleLogHistoryService(ILogger<ConsoleLogHistoryService> logger)
@@ -112,6 +115,44 @@ public sealed class ConsoleLogHistoryService
         File.Copy(currentPath, lastPath, overwrite: true);
         File.Copy(currentPath, archivePath, overwrite: false);
         File.Delete(currentPath);
+
+        PruneSessionArchives(Path.GetDirectoryName(archivePath)!);
+    }
+
+    /// <summary>Keeps only the <see cref="MaxSessionArchives"/> newest timestamped archives.</summary>
+    private static void PruneSessionArchives(string sessionsDir)
+    {
+        string[] archives;
+        try
+        {
+            archives = Directory.GetFiles(sessionsDir, "pocketmc-session-*.log");
+        }
+        catch (IOException)
+        {
+            // Pruning is best-effort; never fail a session rotation because of it.
+            return;
+        }
+
+        if (archives.Length <= MaxSessionArchives)
+        {
+            return;
+        }
+
+        // Oldest first (file names carry the timestamp), delete the overflow.
+        var ordered = archives
+            .OrderBy(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        for (int i = 0; i < ordered.Count - MaxSessionArchives; i++)
+        {
+            try
+            {
+                File.Delete(ordered[i]);
+            }
+            catch (IOException)
+            {
+                break; // A locked archive stops pruning; the next rotation retries.
+            }
+        }
     }
 
     private string GetArchiveSessionLogPath(string instancePath, DateTime timestampUtc)

@@ -1,5 +1,6 @@
 using PocketMC.Application.Services.Shell;
 using PocketMC.Desktop.Infrastructure;
+using PocketMC.Desktop.Localization;
 using PocketMC.Desktop.Features.Setup;
 using PocketMC.Desktop.Core.Interfaces;
 using PocketMC.Infrastructure.Configuration;
@@ -29,6 +30,7 @@ using PocketMC.Infrastructure.News;
 using PocketMC.Infrastructure;
 using PocketMC.Domain.Storage;
 using PocketMC.Infrastructure.OS;
+using PocketMC.Domain.Models;
 using Wpf.Ui.Controls;
 
 namespace PocketMC.Desktop.Features.Shell;
@@ -216,12 +218,13 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
             var dpi = VisualTreeHelper.GetDpi(this);
             if (dpi.DpiScaleX > 0 && dpi.DpiScaleY > 0)
             {
-                double invScaleX = 1.0 / dpi.DpiScaleX;
-                double invScaleY = 1.0 / dpi.DpiScaleY;
+                double userFactor = GetUiScalingFactor();
+                double scaleX = (1.0 / dpi.DpiScaleX) * userFactor;
+                double scaleY = (1.0 / dpi.DpiScaleY) * userFactor;
 
-                if (Math.Abs(invScaleX - 1.0) > 0.001 || Math.Abs(invScaleY - 1.0) > 0.001)
+                if (Math.Abs(scaleX - 1.0) > 0.001 || Math.Abs(scaleY - 1.0) > 0.001)
                 {
-                    RootLayoutGrid.LayoutTransform = new ScaleTransform(invScaleX, invScaleY);
+                    RootLayoutGrid.LayoutTransform = new ScaleTransform(scaleX, scaleY);
                 }
                 else
                 {
@@ -232,6 +235,37 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Failed to apply DPI scaling isolation.");
+        }
+    }
+
+    private double GetUiScalingFactor()
+    {
+        try
+        {
+            var applicationState = _serviceProvider.GetService<ApplicationState>();
+            if (applicationState?.Settings is AppSettings settings &&
+                settings.UiScaling > 0)
+            {
+                return settings.UiScaling / 100.0;
+            }
+        }
+        catch
+        {
+            // Fallback to 1.0 if settings are unavailable
+        }
+
+        return 1.0;
+    }
+
+    public void ApplyUiScaling()
+    {
+        try
+        {
+            UpdateDpiScalingIsolation();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to apply UI scaling.");
         }
     }
 
@@ -286,7 +320,7 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
         TxtNewsUnreadCount.Text = unreadCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
         System.Windows.Automation.AutomationProperties.SetName(
             NavNews,
-            unreadCount > 0 ? $"News, {unreadCount} unread (Ctrl+7)" : "News (Ctrl+7)");
+            unreadCount > 0 ? L.F("News, {0} unread (Ctrl+7)", unreadCount) : "News (Ctrl+7)");
     }
 
     private void OnMainWindowClosed(object? sender, EventArgs e)
@@ -715,7 +749,7 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
 
         e.Cancel = true;
         HideToTray();
-        _serviceProvider.GetRequiredService<TrayIconViewModel>().TooltipText = "PocketMC is shutting down...";
+        _serviceProvider.GetRequiredService<TrayIconViewModel>().TooltipText = L.T("PocketMC is shutting down...");
 
         System.Threading.Tasks.Task.Run(async () =>
         {
@@ -928,7 +962,7 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
     private void TrayExit_Click(object sender, RoutedEventArgs e)
     {
         _explicitExitRequested = true;
-        _serviceProvider.GetRequiredService<TrayIconViewModel>().TooltipText = "PocketMC is shutting down...";
+        _serviceProvider.GetRequiredService<TrayIconViewModel>().TooltipText = L.T("PocketMC is shutting down...");
 
         System.Threading.Tasks.Task.Run(async () =>
         {
@@ -951,6 +985,9 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
     // ── Auto-hide taskbar & Multi-monitor Maximize Support ───────────────────────
 
     private const int WM_GETMINMAXINFO = 0x0024;
+    private const int WM_SETTINGCHANGE = 0x001A;
+    private const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+    private const int SPI_SETDESKWALLPAPER = 0x0014;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     private const uint ABM_GETSTATE = 0x00000004;
     private const uint ABM_GETTASKBARPOS = 0x00000005;
@@ -1024,7 +1061,69 @@ public partial class MainWindow : FluentWindow, IShellHost, IStartupShellHost
             WmGetMinMaxInfo(hwnd, lParam);
             handled = true;
         }
+        else if (msg == WM_DWMCOLORIZATIONCOLORCHANGED)
+        {
+            HandleSystemAccentMessage();
+        }
+        else if (msg == WM_SETTINGCHANGE)
+        {
+            string? area = lParam != IntPtr.Zero ? Marshal.PtrToStringAuto(lParam) : null;
+            if (string.Equals(area, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleSystemAccentMessage();
+            }
+            else if (wParam == (IntPtr)SPI_SETDESKWALLPAPER ||
+                     string.Equals(area, "Wallpaper", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleDesktopWallpaperMessage();
+            }
+        }
         return IntPtr.Zero;
+    }
+
+    private void HandleSystemAccentMessage()
+    {
+        try
+        {
+            var appState = _serviceProvider.GetService<ApplicationState>();
+            if (appState != null && AccentColorService.IsCustomMode(appState.Settings.AccentColorMode))
+            {
+                return;
+            }
+
+            _serviceProvider.GetService<AccentColorService>()?.ApplyCurrentAccent();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to refresh system accent color.");
+        }
+    }
+
+    private void HandleDesktopWallpaperMessage()
+    {
+        try
+        {
+            var appState = _serviceProvider.GetService<ApplicationState>();
+            if (appState?.Settings is not AppSettings settings)
+            {
+                return;
+            }
+
+            if (string.Equals(settings.WindowBackdrop, "FakeMica", StringComparison.OrdinalIgnoreCase) &&
+                string.IsNullOrWhiteSpace(settings.CustomBackgroundImagePath))
+            {
+                if (_visualService is ShellVisualService concreteVisual)
+                {
+                    concreteVisual.ClearWallpaperCache();
+                }
+
+                _visualService.RequestMicaUpdate();
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed to refresh blurred desktop wallpaper.");
+        }
     }
 
     private static void WmGetMinMaxInfo(IntPtr hwnd, IntPtr lParam)

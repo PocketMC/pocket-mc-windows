@@ -136,10 +136,10 @@ public class ExportZipWriter
             }
         }
 
-        InstanceMetadata snapshot = CloneMetadata(source);
+        InstanceMetadata snapshot = source.Clone();
         snapshot.Id = Guid.Empty;
-        snapshot.LastPlayedAt = null;
-        snapshot.LastBackupTime = null;
+        snapshot.ClearRuntimeState();
+        snapshot.ClearLocalUiState();
 
         string appRoot = string.Empty;
         if (applicationState.IsConfigured)
@@ -148,7 +148,6 @@ public class ExportZipWriter
         }
 
         snapshot.CustomJavaPath = MakePathPortable(snapshot.CustomJavaPath, appRoot);
-        snapshot.SimpleVoiceChatConfigPath = MakePathPortable(snapshot.SimpleVoiceChatConfigPath, appRoot);
         snapshot.CustomBackupDirectory = null;
         if (!includeSensitiveConfiguration)
         {
@@ -191,12 +190,6 @@ public class ExportZipWriter
         }
 
         return path;
-    }
-
-    private static InstanceMetadata CloneMetadata(InstanceMetadata metadata)
-    {
-        string json = JsonSerializer.Serialize(metadata);
-        return JsonSerializer.Deserialize<InstanceMetadata>(json) ?? new InstanceMetadata();
     }
 
     private static async Task AddIconEntryAsync(ZipArchive archive, string instanceRoot, CancellationToken cancellationToken)

@@ -1,5 +1,6 @@
 using PocketMC.Domain.Security;
 using PocketMC.Domain.Storage;
+using PocketMC.Desktop.Localization;
 using PocketMC.Domain.Exceptions;
 using Microsoft.Extensions.DependencyInjection;
 using PocketMC.Desktop.Core.Interfaces;
@@ -51,6 +52,7 @@ namespace PocketMC.Desktop.Features.Marketplace
         private bool _isLoadingMore = false;
         private bool _hasMoreResults = true;
         private System.Threading.CancellationTokenSource? _searchCts;
+        private int _searchGeneration;
 
         public event Action<string>? OnModpackDownloaded;
 
@@ -88,25 +90,27 @@ namespace PocketMC.Desktop.Features.Marketplace
             ListResults.ItemsSource = _results;
 
             string baseTitle = _isModpackMode ? "Modpack Marketplace" : (_projectType.Contains("plugin") ? "Plugin Marketplace" : "Mod Marketplace");
-            if (_compat.Family == EngineFamily.Bedrock) baseTitle = "Bedrock Add-Ons Marketplace";
+            if (_compat.Family == EngineFamily.Bedrock) baseTitle = L.T("Bedrock Add-Ons Marketplace");
             if (_compat.Family == EngineFamily.Pocketmine)
             {
-                baseTitle = "Pocketmine Plugins";
+                baseTitle = L.T("Pocketmine Plugins");
                 CmbSource.Items.Clear();
             }
             TxtTitle.Text = baseTitle;
-            TxtMcVersion.Text = _mcVersion == "*" ? "All Versions" : $"Minecraft {_mcVersion}";
+            TxtMcVersion.Text = MarketplaceFilterFormatter.FormatCompatibilityLabel(_compat.ServerType, _mcVersion);
+            TxtMcVersion.ToolTip = MarketplaceFilterFormatter.FormatCompatibilityTooltip(_compat.ServerType, _mcVersion);
+            IconMcVersion.ToolTip = TxtMcVersion.ToolTip;
 
-            if (_isModpackMode) TxtSearch.PlaceholderText = "Search modpacks...";
-            else if (_compat.Family == EngineFamily.Bedrock) TxtSearch.PlaceholderText = "Search Bedrock Add-Ons...";
-            else if (_compat.Family == EngineFamily.Pocketmine && _projectType.Contains("plugin")) TxtSearch.PlaceholderText = "Search Pocketmine plugins (*.phar)...";
-            else if (_projectType.Contains("plugin")) TxtSearch.PlaceholderText = "Search Spigot/Paper plugins...";
+            if (_isModpackMode) TxtSearch.PlaceholderText = L.T("Search modpacks...");
+            else if (_compat.Family == EngineFamily.Bedrock) TxtSearch.PlaceholderText = L.T("Search Bedrock Add-Ons...");
+            else if (_compat.Family == EngineFamily.Pocketmine && _projectType.Contains("plugin")) TxtSearch.PlaceholderText = L.T("Search Pocketmine plugins (*.phar)...");
+            else if (_projectType.Contains("plugin")) TxtSearch.PlaceholderText = L.T("Search Spigot/Paper plugins...");
             else if (_projectType.Contains("mod"))
             {
                 string loaderLabel = string.IsNullOrWhiteSpace(_compat.LoaderName) ? "mods" : $"{ToDisplayLoader(_compat.LoaderName)} mods";
-                TxtSearch.PlaceholderText = $"Search {loaderLabel}...";
+                TxtSearch.PlaceholderText = L.F("Search {0}...", loaderLabel);
             }
-            else TxtSearch.PlaceholderText = "Search mods...";
+            else TxtSearch.PlaceholderText = L.T("Search mods...");
 
             if (_isModpackMode)
             {
@@ -216,6 +220,10 @@ namespace PocketMC.Desktop.Features.Marketplace
 
         private async Task RefreshResultsAsync(bool append = false)
         {
+            int generation = append
+                ? _searchGeneration
+                : System.Threading.Interlocked.Increment(ref _searchGeneration);
+
             if (!append)
             {
                 _currentOffset = 0;
@@ -239,6 +247,20 @@ namespace PocketMC.Desktop.Features.Marketplace
                 string mcVersionArg = (_compat.Family == EngineFamily.Bedrock || _compat.Family == EngineFamily.Pocketmine) ? "" : _mcVersion;
                 IReadOnlyList<string> loaderNames = _compat.CompatibleLoaderNames;
                 string loaderArg = _compat.LoaderName;
+
+                if (!_isModpackMode && _compat.SupportsMods && _compat.SupportsPlugins)
+                {
+                    if (_projectType.Contains("plugin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaderNames = new[] { "spigot", "bukkit" };
+                        loaderArg = "spigot";
+                    }
+                    else if (_projectType.Contains("mod", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaderNames = new[] { "forge" };
+                        loaderArg = "forge";
+                    }
+                }
 
                 if (_isModpackMode)
                 {
@@ -268,6 +290,8 @@ namespace PocketMC.Desktop.Features.Marketplace
                     hits = await _modrinth.SearchAsync(_projectType, mcVersionArg, loaderNames, sort, query, _currentOffset);
                 }
 
+                if (generation != _searchGeneration) return;
+
                 foreach (var hit in hits)
                 {
                     if (!_results.Any(r => r.Slug == hit.Slug))
@@ -286,6 +310,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                         if (_serverDir != null)
                         {
                             bool installed = await _manifestService.IsInstalledAsync(_serverDir, vm.Provider, vm.ProjectId, _compat, vm.Title, vm.Slug);
+                            if (generation != _searchGeneration) return;
                             vm.State = installed ? InstallState.Installed : InstallState.NotInstalled;
                         }
 
@@ -302,11 +327,14 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
             catch (Exception ex)
             {
-                PocketMC.Desktop.Infrastructure.AppDialog.ShowError("Search Error", $"Search failed: {ex.Message}");
+                PocketMC.Desktop.Infrastructure.AppDialog.ShowError("Search Error", L.F("Search failed: {0}", ex.Message));
             }
             finally
             {
-                ProgressSearching.Visibility = Visibility.Collapsed;
+                if (generation == _searchGeneration)
+                {
+                    ProgressSearching.Visibility = Visibility.Collapsed;
+                }
 
                 if (keyError != null)
                 {
@@ -317,13 +345,13 @@ namespace PocketMC.Desktop.Features.Marketplace
 
                     if (keyError.IsMissingKey)
                     {
-                        TxtCurseForgeKeyTitle.Text = "CurseForge API Key Required";
-                        TxtCurseForgeKeyDetail.Text = "CurseForge requires a free API key to browse and install addons. Enter your key to continue.";
+                        TxtCurseForgeKeyTitle.Text = L.T("CurseForge API Key Required");
+                        TxtCurseForgeKeyDetail.Text = L.T("CurseForge requires a free API key to browse and install addons. Enter your key to continue.");
                     }
                     else
                     {
-                        TxtCurseForgeKeyTitle.Text = "Invalid CurseForge API Key";
-                        TxtCurseForgeKeyDetail.Text = "Your CurseForge API key was rejected (403 Forbidden). Please check that your key is entered correctly and has active permissions.";
+                        TxtCurseForgeKeyTitle.Text = L.T("Invalid CurseForge API Key");
+                        TxtCurseForgeKeyDetail.Text = L.T("Your CurseForge API key was rejected (403 Forbidden). Please check that your key is entered correctly and has active permissions.");
                     }
                 }
                 else
@@ -343,11 +371,11 @@ namespace PocketMC.Desktop.Features.Marketplace
 
                         if (!string.IsNullOrEmpty(query))
                         {
-                            TxtEmptyStateDetail.Text = $"No {itemType} matched \"{query}\". Try checking for spelling errors or adjusting your filters.";
+                            TxtEmptyStateDetail.Text = L.F("No {0} matched \"{1}\". Try checking for spelling errors or adjusting your filters.", itemType, query);
                         }
                         else
                         {
-                            TxtEmptyStateDetail.Text = $"No {itemType} matched the selected filter criteria. Try selecting 'Any' for loader or version.";
+                            TxtEmptyStateDetail.Text = L.F("No {0} matched the selected filter criteria. Try selecting 'Any' for loader or version.", itemType);
                         }
                     }
                 }
@@ -478,6 +506,20 @@ namespace PocketMC.Desktop.Features.Marketplace
                 string loaderArg = _compat.LoaderName;
                 EngineCompatibility compat = _compat;
 
+                if (!_isModpackMode && _compat.SupportsMods && _compat.SupportsPlugins)
+                {
+                    if (_projectType.Contains("plugin", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaderArg = "spigot";
+                        compat = new EngineCompatibility("Spigot");
+                    }
+                    else if (_projectType.Contains("mod", StringComparison.OrdinalIgnoreCase))
+                    {
+                        loaderArg = "forge";
+                        compat = new EngineCompatibility("Forge");
+                    }
+                }
+
                 if (_isModpackMode)
                 {
                     var selectedMc = CmbMcVersion.SelectedItem as MinecraftVersion;
@@ -506,10 +548,10 @@ namespace PocketMC.Desktop.Features.Marketplace
                 if (rootResolved == null || string.IsNullOrEmpty(rootResolved.DownloadUrl) || !string.IsNullOrEmpty(rootResolved.Error))
                 {
                     string details = rootResolved?.Error ?? "No compatible version found.";
-                    string mcMessage = string.IsNullOrEmpty(mcVersionArg) ? "" : $" for Minecraft {mcVersionArg}";
+                    string mcMessage = string.IsNullOrEmpty(mcVersionArg) ? "" : L.F(" for Minecraft {0}", mcVersionArg);
                     PocketMC.Desktop.Infrastructure.AppDialog.ShowError(
                         "No compatible version found",
-                        $"PocketMC could not find a compatible version of {vm.Title}{mcMessage}.{Environment.NewLine}{Environment.NewLine}Details: {details}");
+                        L.F("PocketMC could not find a compatible version of {0}{1}.{2}{3}Details: {4}", vm.Title, mcMessage, Environment.NewLine, Environment.NewLine, details));
 
                     vm.State = InstallState.NotInstalled;
                     vm.IsActionEnabled = true;
@@ -544,7 +586,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                     string? icon = isRoot ? vm.IconUrl : null;
                     string? disp = isRoot ? vm.Title : item.ProjectTitle;
 
-                    await InstallSingleFileAsync(item.DownloadUrl, item.FileName, vm.Provider, item.ProjectId, item.VersionId ?? "", item.Hash, item.HashType, title, icon, disp, item.ClientSide, item.ServerSide, isRoot ? vm.Slug : null, progress, ct);
+                    await InstallSingleFileAsync(item.DownloadUrl, item.FileName, vm.Provider, item.ProjectId, item.VersionId ?? "", item.Hash, item.HashType, title, icon, disp, item.ClientSide, item.ServerSide, isRoot ? vm.Slug : null, progress, ct, item.TargetLocation, item.SelectedLoader);
                 };
 
                 installDialog.OnAllInstallsCompleted = () =>
@@ -570,7 +612,7 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
             catch (Exception ex)
             {
-                PocketMC.Desktop.Infrastructure.AppDialog.ShowError("Error", "Install failed: " + ex.Message);
+                PocketMC.Desktop.Infrastructure.AppDialog.ShowError(L.T("Error"), L.F("Install failed: {0}", ex.Message));
                 vm.State = InstallState.Failed;
                 vm.IsActionEnabled = true;
             }
@@ -593,31 +635,41 @@ namespace PocketMC.Desktop.Features.Marketplace
             string? serverSide = null,
             string? projectSlug = null,
             IProgress<DownloadProgress>? progress = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? targetLocation = null,
+            string? selectedLoader = null)
         {
             if (_serverDir == null && !_isModpackMode) return;
             string safeFileName = MarketplaceDownloadPolicy.RequireCompatibleFileName(fileName, _compat, _isModpackMode);
+            bool isPluginInstall = (string.Equals(targetLocation, "plugins/", StringComparison.OrdinalIgnoreCase) && _compat.SupportsPlugins) ||
+                                   (_projectType.Contains("plugin", StringComparison.OrdinalIgnoreCase) && _compat.SupportsPlugins &&
+                                    !string.Equals(targetLocation, "mods/", StringComparison.OrdinalIgnoreCase));
 
             string destFile;
             if (_isModpackMode)
             {
                 destFile = PathSafety.ValidateContainedPath(Path.GetTempPath(), safeFileName)
-                    ?? throw new InvalidOperationException($"Invalid marketplace download file name '{safeFileName}'.");
+                    ?? throw new InvalidOperationException(L.F("Invalid marketplace download file name '{0}'.", safeFileName));
             }
             else
             {
-                string destDir = PathSafety.ValidateContainedPath(_serverDir!, _compat.PrimaryAddonSubDir)
-                    ?? throw new InvalidOperationException($"Invalid add-on directory '{_compat.PrimaryAddonSubDir}'.");
+                string subDir = isPluginInstall
+                    ? "plugins"
+                    : (string.Equals(targetLocation, "mods/", StringComparison.OrdinalIgnoreCase) && _compat.SupportsMods
+                        ? "mods"
+                        : _compat.PrimaryAddonSubDir);
+                string destDir = PathSafety.ValidateContainedPath(_serverDir!, subDir)
+                    ?? throw new InvalidOperationException(L.F("Invalid add-on directory '{0}'.", subDir));
                 if (!Directory.Exists(destDir)) Directory.CreateDirectory(destDir);
                 destFile = PathSafety.ValidateContainedPath(destDir, safeFileName)
-                    ?? throw new InvalidOperationException($"Invalid marketplace add-on file name '{safeFileName}'.");
+                    ?? throw new InvalidOperationException(L.F("Invalid marketplace add-on file name '{0}'.", safeFileName));
             }
 
             await _fileInstaller.InstallAsync(url, destFile, hash, hashType, progress, cancellationToken);
             
             if (!_isModpackMode)
             {
-                IReadOnlyList<string> metadataWarnings = MarketplaceArchiveInspector.InspectServerCompatibilityWarnings(destFile, isPlugin: _projectType.Contains("plugin"));
+                IReadOnlyList<string> metadataWarnings = MarketplaceArchiveInspector.InspectServerCompatibilityWarnings(destFile, isPlugin: isPluginInstall);
                 if (metadataWarnings.Count > 0)
                 {
                     File.Delete(destFile);
@@ -659,7 +711,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                     hash,
                     hashType,
                     _mcVersion,
-                    _compat.LoaderName,
+                    string.IsNullOrWhiteSpace(selectedLoader) ? _compat.LoaderName : selectedLoader,
                     downloadUrl: url,
                     projectSlug: projectSlug);
             }

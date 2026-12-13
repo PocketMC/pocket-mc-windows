@@ -17,8 +17,12 @@ namespace PocketMC.Infrastructure.Marketplace
         public List<ModrinthHit> Hits { get; set; } = new();
     }
 
-    public class ModrinthHit
+    public class ModrinthHit : System.ComponentModel.INotifyPropertyChanged
     {
+        private bool _isInstalled;
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
         [JsonPropertyName("title")]
         public string Title { get; set; } = "";
 
@@ -36,6 +40,19 @@ namespace PocketMC.Infrastructure.Marketplace
 
         [JsonPropertyName("project_id")]
         public string ProjectId { get; set; } = "";
+
+        /// <summary>Set by the browser page when the project is already installed; not part of the API payload.</summary>
+        [JsonIgnore]
+        public bool IsInstalled
+        {
+            get => _isInstalled;
+            set
+            {
+                if (_isInstalled == value) return;
+                _isInstalled = value;
+                PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsInstalled)));
+            }
+        }
     }
 
     public class ModrinthVersion
@@ -48,6 +65,9 @@ namespace PocketMC.Infrastructure.Marketplace
 
         [JsonPropertyName("name")]
         public string Name { get; set; } = "";
+
+        [JsonPropertyName("version_number")]
+        public string? VersionNumber { get; set; }
 
         [JsonPropertyName("files")]
         public List<ModrinthFile> Files { get; set; } = new();
@@ -111,6 +131,9 @@ namespace PocketMC.Infrastructure.Marketplace
 
         [JsonPropertyName("server_side")]
         public string ServerSide { get; set; } = "unknown";
+
+        [JsonPropertyName("project_type")]
+        public string? ProjectType { get; set; }
     }
 
     public class ModrinthService : IAddonProvider
@@ -154,12 +177,32 @@ namespace PocketMC.Infrastructure.Marketplace
 
             var normalizedLoader = loader.ToLowerInvariant();
 
+            if (normalizedLoader == "datapack")
+            {
+                var zipCandidates = version.Files
+                    .Where(f => !string.IsNullOrEmpty(f.FileName) && f.FileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (zipCandidates.Count > 0)
+                {
+                    return zipCandidates.FirstOrDefault(f => f.FileName.Contains("datapack", StringComparison.OrdinalIgnoreCase))
+                        ?? zipCandidates.FirstOrDefault(f => f.IsPrimary)
+                        ?? zipCandidates[0];
+                }
+            }
+
             // Filter out files that are clearly for a different loader based on filename
             var candidates = new List<ModrinthFile>();
             foreach (var f in version.Files)
             {
                 if (string.IsNullOrEmpty(f.FileName)) continue;
                 var fn = f.FileName.ToLowerInvariant();
+
+                if (fn.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) &&
+                    normalizedLoader != "datapack" &&
+                    version.Files.Any(other => !string.IsNullOrEmpty(other.FileName) && other.FileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
 
                 // If we want a plugin loader (paper/spigot/bukkit), but the file mentions fabric/forge/neoforge/quilt, exclude it
                 if (IsPluginLoader(normalizedLoader))
@@ -212,7 +255,7 @@ namespace PocketMC.Infrastructure.Marketplace
 
         private static bool IsPluginLoader(string loader)
         {
-            return loader == "paper" || loader == "spigot" || loader == "bukkit";
+            return loader == "paper" || loader == "spigot" || loader == "bukkit" || loader == "purpur" || loader == "folia";
         }
 
         public async Task<List<ModrinthHit>> SearchAsync(string type, string mcVersion, IReadOnlyList<string> loaders, string sort = "relevance", string query = "", int offset = 0)
@@ -237,6 +280,12 @@ namespace PocketMC.Infrastructure.Marketplace
             {
                 var facetList = new List<List<string>>();
                 facetList.Add(new List<string> { type });
+
+                if (type == "project_type:datapack")
+                {
+                    // Mods that bundle data pack content also match the project type; real data packs use the "datapack" loader.
+                    facetList.Add(new List<string> { "categories:datapack" });
+                }
 
                 if (type == "project_type:mod" || type == "project_type:modpack")
                 {
@@ -292,6 +341,7 @@ namespace PocketMC.Infrastructure.Marketplace
                             mv.FileName = compatFile.FileName;
                             mv.Hash = GetPreferredHash(compatFile, out string? hashType);
                             mv.HashType = hashType;
+                            mv.Sha1Hash = compatFile.Hashes.TryGetValue("sha1", out string? sha1A) ? sha1A : null;
                             mv.SelectedLoader = mVersion.Loaders?.FirstOrDefault() ?? "";
                             mv.MatchedMinecraftVersion = !string.IsNullOrEmpty(mcCand) ? mcCand : (mVersion.GameVersions?.FirstOrDefault() ?? "");
                             mv.IconUrl = projectInfo?.IconUrl;
@@ -318,6 +368,7 @@ namespace PocketMC.Infrastructure.Marketplace
                             mv.FileName = compatFile.FileName;
                             mv.Hash = GetPreferredHash(compatFile, out string? hashType);
                             mv.HashType = hashType;
+                            mv.Sha1Hash = compatFile.Hashes.TryGetValue("sha1", out string? sha1A) ? sha1A : null;
                             mv.SelectedLoader = loaderCand;
                             mv.MatchedMinecraftVersion = !string.IsNullOrEmpty(mcCand) ? mcCand : (mVersion.GameVersions?.FirstOrDefault() ?? "");
                             mv.IconUrl = projectInfo?.IconUrl;
@@ -378,6 +429,10 @@ namespace PocketMC.Infrastructure.Marketplace
 
             MarketplaceProjectInfo? projectInfo = await GetProjectInfoAsync(version.ProjectId).ConfigureAwait(false);
             MarketplaceVersion mapped = MapToMarketplaceVersion(version, projectInfo, matchedFile);
+            if (string.IsNullOrWhiteSpace(mapped.MatchedMinecraftVersion))
+            {
+                mapped.MatchedMinecraftVersion = version.GameVersions?.FirstOrDefault();
+            }
 
             foreach (string loader in loaderCandidates ?? Array.Empty<string>())
             {
@@ -463,7 +518,8 @@ namespace PocketMC.Infrastructure.Marketplace
                     Slug = project.Slug,
                     IconUrl = project.IconUrl,
                     ClientSide = project.ClientSide,
-                    ServerSide = project.ServerSide
+                    ServerSide = project.ServerSide,
+                    ProjectType = project.ProjectType
                 };
             }
             catch
@@ -483,16 +539,19 @@ namespace PocketMC.Infrastructure.Marketplace
             {
                 Id = v.Id,
                 Name = v.Name,
+                VersionNumber = v.VersionNumber,
                 ProjectId = v.ProjectId,
                 ProjectTitle = projectInfo?.Title ?? v.ProjectId,
                 FileName = primaryFile.FileName,
                 DownloadUrl = primaryFile.Url,
                 Hash = GetPreferredHash(primaryFile, out string? hashType),
                 HashType = hashType,
+                Sha1Hash = primaryFile.Hashes.TryGetValue("sha1", out string? sha1Hash) ? sha1Hash : null,
                 ReleaseType = string.IsNullOrWhiteSpace(v.VersionType) ? "release" : v.VersionType,
                 ClientSide = projectInfo?.ClientSide,
                 ServerSide = projectInfo?.ServerSide,
-                IconUrl = projectInfo?.IconUrl
+                IconUrl = projectInfo?.IconUrl,
+                ProjectType = projectInfo?.ProjectType
             };
 
             if (!result.ReleaseType.Equals("release", StringComparison.OrdinalIgnoreCase))
@@ -797,7 +856,7 @@ namespace PocketMC.Infrastructure.Marketplace
             return string.Empty;
         }
 
-        private static string? GetPreferredHash(ModrinthFile file, out string? hashType)
+        public static string? GetPreferredHash(ModrinthFile file, out string? hashType)
         {
             if (file.Hashes.TryGetValue("sha512", out string? sha512) && !string.IsNullOrWhiteSpace(sha512))
             {

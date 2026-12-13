@@ -32,14 +32,18 @@ internal static class SettingsDocumentCodec
                 nameof(AppSettings.StartMinimizedToTray), nameof(AppSettings.MinimizeToTrayOnClose),
                 nameof(AppSettings.KeepComputerAwakeWhileServersRunning), nameof(AppSettings.PlayitConfigDirectory),
                 nameof(AppSettings.PlayitVersion), nameof(AppSettings.ExternalBackupDirectory),
-                nameof(AppSettings.ConsoleBufferSize), nameof(AppSettings.LastSeenChangelogVersion)
+                nameof(AppSettings.ConsoleBufferSize), nameof(AppSettings.LastSeenChangelogVersion),
+                nameof(AppSettings.Language),
+                nameof(AppSettings.UseDownloadMirrors), nameof(AppSettings.CustomDownloadMirror),
+                nameof(AppSettings.DownloadThreads), nameof(AppSettings.DownloadConcurrency)
             ],
             ["appearance"] =
             [
                 nameof(AppSettings.WindowBackdrop), nameof(AppSettings.AccentColorMode),
                 nameof(AppSettings.CustomAccentColor), nameof(AppSettings.HasMigratedToGreenWallpaperBlurTheme),
                 nameof(AppSettings.HasMigratedToDefaultImageWallpaper), nameof(AppSettings.CustomBackgroundImagePath),
-                nameof(AppSettings.WallpaperBlurRadius), nameof(AppSettings.WallpaperTintOpacity)
+                nameof(AppSettings.WallpaperBlurRadius), nameof(AppSettings.WallpaperTintOpacity),
+                nameof(AppSettings.UiScaling)
             ],
             ["window"] =
             [
@@ -67,8 +71,8 @@ internal static class SettingsDocumentCodec
                 nameof(AppSettings.DiscordRpc), nameof(AppSettings.EnableDiscordRpc), nameof(AppSettings.DiscordUserId),
                 nameof(AppSettings.DiscordApiUrl), nameof(AppSettings.DiscordApiKey),
                 nameof(AppSettings.EnableDiscordNotifications), nameof(AppSettings.EnableServerOnlineNotifications),
-                nameof(AppSettings.EnableAgentConnectNotifications), nameof(AppSettings.EnableRemoteControlNotifications),
-                nameof(AppSettings.EnableAiSummaryNotifications)
+                nameof(AppSettings.EnableServerRebootNotifications), nameof(AppSettings.EnableAgentConnectNotifications),
+                nameof(AppSettings.EnableRemoteControlNotifications), nameof(AppSettings.EnableAiSummaryNotifications)
             ]
         };
 
@@ -170,7 +174,7 @@ internal static class SettingsDocumentCodec
             }
         }
 
-        flat[nameof(AppSettings.SchemaVersion)] = 2;
+        flat[nameof(AppSettings.SchemaVersion)] = 3;
         return flat;
     }
 

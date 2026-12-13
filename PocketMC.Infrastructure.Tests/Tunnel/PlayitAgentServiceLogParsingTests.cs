@@ -211,6 +211,41 @@ public class PlayitAgentServiceLogParsingTests : IDisposable
         Assert.NotNull(_appState.Settings.PlayitPartnerConnection);
     }
 
+    [Fact]
+    public void OnProcessError_WhenV2_1_0PlayitdLogReceivedOnStderr_ExtractsVersionAndHandlesInvalidSecret()
+    {
+        _appState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection
+        {
+            AgentId = "test-agent-id",
+            AgentSecretKey = "test-secret"
+        };
+
+        using var service = new PlayitAgentService(
+            _appState,
+            _settingsManager,
+            _processManager,
+            _stateMachine,
+            _provisioningClient,
+            _toastService,
+            _downloaderService,
+            NullLogger<PlayitAgentService>.Instance);
+
+        MethodInfo? onProcessErrorMethod = typeof(PlayitAgentService).GetMethod("OnProcessError", BindingFlags.NonPublic | BindingFlags.Instance);
+        Assert.NotNull(onProcessErrorMethod);
+
+        string startupLogV210 = "2026-12-13T11:02:07.644278Z  INFO playitd::daemon: Starting playitd socket_path=Some(\"\\\\\\\\.\\\\pipe\\\\pocketmc-playit-1234\") secret_path=Some(\"C:\\\\path\\\\playit.toml\") version=2.1.0";
+        onProcessErrorMethod.Invoke(service, new object[] { startupLogV210 });
+
+        Assert.Equal("2.1.0", _appState.Settings.PlayitVersion);
+        Assert.Equal("2.1.0", _appState.Settings.PlayitPartnerConnection?.AgentVersion);
+
+        string invalidKeyLog = "2026-12-13T11:02:08.696600Z  WARN playitd::daemon: configured agent secret is no longer valid error=ApiError(Auth(InvalidAgentKey))";
+        onProcessErrorMethod.Invoke(service, new object[] { invalidKeyLog });
+
+        Assert.Equal(PlayitAgentState.AwaitingSetupCode, service.State);
+        Assert.Null(_appState.Settings.PlayitPartnerConnection);
+    }
+
     private sealed class TestHttpClientFactory : System.Net.Http.IHttpClientFactory
     {
         public System.Net.Http.HttpClient CreateClient(string name) => new();

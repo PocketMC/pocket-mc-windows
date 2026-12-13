@@ -101,6 +101,25 @@ namespace PocketMC.Infrastructure.Marketplace
                 }
             }
 
+            if (normalizedLoader == "datapack")
+            {
+                var dpFileName = fileNode["fileName"]?.ToString();
+                if (string.IsNullOrWhiteSpace(dpFileName) || !dpFileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                var knownModLoaders = new[] { "forge", "neoforge", "fabric", "quilt" };
+                bool hasOnlyModLoaderTag = allVersions.Any(v =>
+                    knownModLoaders.Any(l =>
+                        v.Equals(l, StringComparison.OrdinalIgnoreCase) ||
+                        v.Contains($"-{l}", StringComparison.OrdinalIgnoreCase) ||
+                        v.Contains($"{l}-", StringComparison.OrdinalIgnoreCase))) &&
+                    !allVersions.Any(v => v.Contains("datapack", StringComparison.OrdinalIgnoreCase) || v.Contains("data pack", StringComparison.OrdinalIgnoreCase));
+
+                return !hasOnlyModLoaderTag;
+            }
+
             // Check if the requested loader is directly supported in metadata
             bool metaMatches = allVersions.Any(v =>
                 v.Equals(normalizedLoader, StringComparison.OrdinalIgnoreCase) ||
@@ -154,82 +173,97 @@ namespace PocketMC.Infrastructure.Marketplace
                 "project_type:plugin" => "5",
                 "project_type:world" => "17",
                 "6945" => "6945",
+                "12" => "12",
                 _ => "6"
             };
 
-            string url = $"{ApiBase}/mods/search?gameId=432&classId={classId}&sortField={sortField}&sortOrder={sortOrder}&pageSize=20&index={offset}";
-            if ((classId == "6" || classId == "4471") && !string.IsNullOrWhiteSpace(loader) && MapLoaderType(loader) != 0)
+            var mcCandidates = (type is "project_type:plugin" or "6945" or "12" or "project_type:world")
+                ? ModrinthService.BuildMinecraftVersionCandidates(mcVersion)
+                : new[] { mcVersion };
+
+            foreach (var mcCand in mcCandidates)
             {
-                url += $"&modLoaderType={MapLoaderType(loader)}";
-            }
-
-            if (categoryId.HasValue)
-            {
-                url += $"&categoryId={categoryId.Value}";
-            }
-
-            if (!string.IsNullOrEmpty(mcVersion) && mcVersion != "*")
-                url += $"&gameVersion={Uri.EscapeDataString(mcVersion)}";
-
-            if (!string.IsNullOrEmpty(query))
-                url += $"&searchFilter={Uri.EscapeDataString(query)}";
-
-            var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.Add("x-api-key", apiKey);
-
-            var httpResponse = await _httpClient.SendAsync(request);
-
-            if (!httpResponse.IsSuccessStatusCode)
-            {
-                string errorText = await httpResponse.Content.ReadAsStringAsync();
-                if (httpResponse.StatusCode == HttpStatusCode.Forbidden ||
-                    httpResponse.StatusCode == HttpStatusCode.Unauthorized ||
-                    errorText.Contains("API Key", StringComparison.OrdinalIgnoreCase))
+                string url = $"{ApiBase}/mods/search?gameId=432&classId={classId}&sortField={sortField}&sortOrder={sortOrder}&pageSize=20&index={offset}";
+                if ((classId == "6" || classId == "4471") && !string.IsNullOrWhiteSpace(loader) && MapLoaderType(loader) != 0)
                 {
-                    throw new CurseForgeApiKeyException($"Forbidden: API Key missing or invalid ({(int)httpResponse.StatusCode}).", isMissingKey: false);
+                    url += $"&modLoaderType={MapLoaderType(loader)}";
                 }
 
-                throw new MarketplaceException($"CurseForge API request failed ({(int)httpResponse.StatusCode}): {errorText}");
-            }
-
-            var rootNode = await httpResponse.Content.ReadFromJsonAsync<JsonNode>();
-            if (rootNode == null) return new List<ModrinthHit>();
-
-            var data = rootNode["data"]?.AsArray();
-            var results = new List<ModrinthHit>();
-
-            if (data != null)
-            {
-                foreach (var item in data)
+                if (categoryId.HasValue)
                 {
-                    if (item == null) continue;
+                    url += $"&categoryId={categoryId.Value}";
+                }
 
-                    string icon = "";
-                    var logoNode = item["logo"];
-                    if (logoNode is JsonObject logoObj)
+                if (!string.IsNullOrEmpty(mcCand) && mcCand != "*")
+                    url += $"&gameVersion={Uri.EscapeDataString(mcCand)}";
+
+                if (!string.IsNullOrEmpty(query))
+                    url += $"&searchFilter={Uri.EscapeDataString(query)}";
+
+                var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.Add("x-api-key", apiKey);
+
+                var httpResponse = await _httpClient.SendAsync(request);
+
+                if (!httpResponse.IsSuccessStatusCode)
+                {
+                    string errorText = await httpResponse.Content.ReadAsStringAsync();
+                    if (httpResponse.StatusCode == HttpStatusCode.Forbidden ||
+                        httpResponse.StatusCode == HttpStatusCode.Unauthorized ||
+                        errorText.Contains("API Key", StringComparison.OrdinalIgnoreCase))
                     {
-                        icon = logoObj["thumbnailUrl"]?.ToString() ?? logoObj["url"]?.ToString() ?? "";
+                        throw new CurseForgeApiKeyException($"Forbidden: API Key missing or invalid ({(int)httpResponse.StatusCode}).", isMissingKey: false);
                     }
 
-                    int safeDownloads = 0;
-                    var dlNode = item["downloadCount"];
-                    if (dlNode != null && double.TryParse(dlNode.ToString(), out double parsedDl))
-                    {
-                        safeDownloads = parsedDl > int.MaxValue ? int.MaxValue : (int)parsedDl;
-                    }
+                    throw new MarketplaceException($"CurseForge API request failed ({(int)httpResponse.StatusCode}): {errorText}");
+                }
 
-                    results.Add(new ModrinthHit
+                var rootNode = await httpResponse.Content.ReadFromJsonAsync<JsonNode>();
+                if (rootNode == null) continue;
+
+                var data = rootNode["data"]?.AsArray();
+                var results = new List<ModrinthHit>();
+
+                if (data != null)
+                {
+                    foreach (var item in data)
                     {
-                        Title = item["name"]?.ToString() ?? "Unknown",
-                        Description = item["summary"]?.ToString() ?? "",
-                        IconUrl = icon,
-                        Slug = item["id"]?.ToString() ?? "",
-                        Downloads = safeDownloads
-                    });
+                        if (item == null) continue;
+
+                        string icon = "";
+                        var logoNode = item["logo"];
+                        if (logoNode is JsonObject logoObj)
+                        {
+                            icon = logoObj["thumbnailUrl"]?.ToString() ?? logoObj["url"]?.ToString() ?? "";
+                        }
+
+                        int safeDownloads = 0;
+                        var dlNode = item["downloadCount"];
+                        if (dlNode != null && double.TryParse(dlNode.ToString(), out double parsedDl))
+                        {
+                            safeDownloads = parsedDl > int.MaxValue ? int.MaxValue : (int)parsedDl;
+                        }
+
+                        string modId = item["id"]?.ToString() ?? "";
+                        results.Add(new ModrinthHit
+                        {
+                            Title = item["name"]?.ToString() ?? "Unknown",
+                            Description = item["summary"]?.ToString() ?? "",
+                            IconUrl = icon,
+                            ProjectId = modId,
+                            Slug = item["slug"]?.ToString() ?? modId,
+                            Downloads = safeDownloads
+                        });
+                    }
+                }
+
+                if (results.Count > 0)
+                {
+                    return results;
                 }
             }
 
-            return results;
+            return new List<ModrinthHit>();
         }
 
         async Task<MarketplaceVersion?> IAddonProvider.GetLatestVersionAsync(string projectId, string mcVersion, IReadOnlyList<string> loaderCandidates)
@@ -349,7 +383,8 @@ namespace PocketMC.Infrastructure.Marketplace
                     Id = data["id"]?.ToString() ?? "",
                     Title = data["name"]?.ToString() ?? "",
                     Slug = data["slug"]?.ToString() ?? "",
-                    IconUrl = data["logo"]?["thumbnailUrl"]?.ToString()
+                    IconUrl = data["logo"]?["thumbnailUrl"]?.ToString(),
+                    ProjectType = MapClassIdToProjectType(data["classId"])
                 };
             }
             catch
@@ -366,7 +401,7 @@ namespace PocketMC.Infrastructure.Marketplace
             
             if (string.IsNullOrWhiteSpace(downloadUrl) && fileId > 0 && !string.IsNullOrWhiteSpace(fileName))
             {
-                downloadUrl = $"https://edge.forgecdn.net/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
+                downloadUrl = $"{PocketMC.Infrastructure.Configuration.AppConfig.ProviderCurseForgeCdn}/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
             }
 
             var v = new MarketplaceVersion
@@ -377,10 +412,13 @@ namespace PocketMC.Infrastructure.Marketplace
                 ProjectTitle = project?.Title ?? "Unknown Project",
                 FileName = fileName,
                 DownloadUrl = downloadUrl,
-                ReleaseType = MapReleaseType(fileNode["releaseType"])
+                ReleaseType = MapReleaseType(fileNode["releaseType"]),
+                IconUrl = project?.IconUrl,
+                ProjectType = project?.ProjectType
             };
 
             (v.Hash, v.HashType) = GetPreferredHash(fileNode);
+            v.Sha1Hash = string.Equals(v.HashType, "sha1", StringComparison.OrdinalIgnoreCase) ? v.Hash : null;
             if (!v.ReleaseType.Equals("release", StringComparison.OrdinalIgnoreCase))
             {
                 v.Warnings.Add($"Only a {v.ReleaseType} CurseForge file is available for this selection. Review before installing.");
@@ -411,6 +449,26 @@ namespace PocketMC.Infrastructure.Marketplace
             }
 
             return v;
+        }
+
+        private static string? MapClassIdToProjectType(JsonNode? classIdNode)
+        {
+            if (classIdNode == null || !int.TryParse(classIdNode.ToString(), out int classId))
+            {
+                return null;
+            }
+
+            return classId switch
+            {
+                6945 => "datapack",
+                12 => "resourcepack",
+                6 => "mod",
+                5 => "plugin",
+                4471 => "modpack",
+                17 => "world",
+                6552 => "shader",
+                _ => null
+            };
         }
 
         private async Task<(JsonNode File, MarketplaceProjectInfo Project)?> GetLatestVersionWithProjectInfoAsync(string projectId, string mcVersion, string loader)
@@ -454,7 +512,31 @@ namespace PocketMC.Infrastructure.Marketplace
                     return null;
                 }
 
-                JsonNode? latestFile = SelectPreferredFile(matchingFiles.Count > 0 ? matchingFiles : files.Where(file => file != null)!);
+                IEnumerable<JsonNode> preferredPool = matchingFiles.Count > 0 ? matchingFiles : files.OfType<JsonNode>();
+                if (string.Equals(projectInfo.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(projectInfo.ProjectType, "resourcepack", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(projectInfo.ProjectType, "world", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(loader, "datapack", StringComparison.OrdinalIgnoreCase))
+                {
+                    var zipPool = preferredPool.Where(file =>
+                        file["fileName"]?.ToString()?.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) == true).ToList();
+                    if (zipPool.Count > 0)
+                    {
+                        preferredPool = zipPool;
+                    }
+                }
+                else if (string.Equals(projectInfo.ProjectType, "mod", StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(projectInfo.ProjectType, "plugin", StringComparison.OrdinalIgnoreCase))
+                {
+                    var jarPool = preferredPool.Where(file =>
+                        file["fileName"]?.ToString()?.EndsWith(".jar", StringComparison.OrdinalIgnoreCase) == true).ToList();
+                    if (jarPool.Count > 0)
+                    {
+                        preferredPool = jarPool;
+                    }
+                }
+
+                JsonNode? latestFile = SelectPreferredFile(preferredPool);
                 if (latestFile == null) return null;
 
                 return (latestFile, projectInfo);

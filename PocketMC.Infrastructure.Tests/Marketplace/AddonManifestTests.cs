@@ -161,6 +161,29 @@ namespace PocketMC.Infrastructure.Tests.Marketplace
             Assert.Single(manifest.Entries);
             Assert.Equal("mod-d.jar.disabled", manifest.Entries[0].FileName);
         }
+
+        [Fact]
+        public async Task SyncAndIsInstalled_PreserveHybridPluginsAndDisabledAddons()
+        {
+            var service = new AddonManifestService();
+            var mohist = new EngineCompatibility("Mohist");
+
+            Directory.CreateDirectory(Path.Combine(_tempDir, "mods", ".disabled"));
+            Directory.CreateDirectory(Path.Combine(_tempDir, "plugins"));
+            File.WriteAllText(Path.Combine(_tempDir, "mods", ".disabled", "disabled-mod.jar.disabled-by-pocketmc"), "jar");
+            File.WriteAllText(Path.Combine(_tempDir, "plugins", "luckperms-bukkit.jar"), "jar");
+
+            await service.RegisterInstallAsync(_tempDir, "Modrinth", "mod-dis", "v1", "disabled-mod.jar");
+            await service.RegisterInstallAsync(_tempDir, "Modrinth", "pl-lp", "v2", "luckperms-bukkit.jar");
+
+            await service.SyncManifestAsync(_tempDir, null!, mohist);
+
+            Assert.True(await service.IsInstalledAsync(_tempDir, "Modrinth", "mod-dis", mohist));
+            Assert.True(await service.IsInstalledAsync(_tempDir, "Modrinth", "pl-lp", mohist));
+
+            var manifest = await service.LoadManifestAsync(_tempDir);
+            Assert.Equal(2, manifest.Entries.Count);
+        }
     }
 }
 

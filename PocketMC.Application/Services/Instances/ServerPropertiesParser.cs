@@ -68,9 +68,19 @@ public static class ServerPropertiesParser
             c = value[i];
             if (c == 'u')
             {
-                if (i + 4 >= value.Length || !ushort.TryParse(value.AsSpan(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort code))
-                    throw new InvalidDataException("Malformed Unicode escape in server.properties.");
-                result.Append((char)code); i += 4;
+                if (i + 4 < value.Length &&
+                    ushort.TryParse(value.AsSpan(i + 1, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out ushort code))
+                {
+                    result.Append((char)code);
+                    i += 4;
+                }
+                else
+                {
+                    // Malformed unicode escape: keep the raw text rather than aborting the whole
+                    // file (mirrors java.util.Properties, which treats it as a literal).
+                    result.Append('\\');
+                    result.Append(c);
+                }
             }
             else result.Append(c switch { 't' => '\t', 'r' => '\r', 'n' => '\n', 'f' => '\f', _ => c });
         }

@@ -73,7 +73,7 @@ public sealed class SettingsManagerSecurityTests : IDisposable
 
         AppSettings loaded = new SettingsManager(settingsPath).Load();
 
-        Assert.Null(loaded.CurseForgeApiKey);
+        Assert.Equal(protectedPayload, loaded.CurseForgeApiKey);
         Assert.Equal(@"D:\PocketMC\Instances", loaded.AppRootPath);
         Assert.Equal("Mica", loaded.WindowBackdrop);
         Assert.True(loaded.EnableAiSummarization);
@@ -82,6 +82,17 @@ public sealed class SettingsManagerSecurityTests : IDisposable
         Assert.Single(recoveryBackups);
         JsonObject recoveryDocument = JsonNode.Parse(File.ReadAllText(recoveryBackups[0]))!.AsObject();
         Assert.Equal(protectedPayload, recoveryDocument["marketplace"]!["curseForgeApiKey"]!.GetValue<string>());
+
+        // Data-loss regression: the undecryptable blob must stay in the loaded object so the next
+        // Save re-persists it unchanged instead of silently deleting the user's secret.
+        var manager = new SettingsManager(settingsPath);
+        AppSettings reloaded = manager.Load();
+        Assert.Equal(protectedPayload, reloaded.CurseForgeApiKey);
+        manager.Save(reloaded);
+        // The re-saved document is sectioned; verify via parsed JSON (the on-disk form escapes
+        // Base64, so raw substring checks are unreliable).
+        JsonObject resaved = JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
+        Assert.Equal(protectedPayload, resaved["marketplace"]!["curseForgeApiKey"]!.GetValue<string>());
     }
 
     [Fact]
@@ -94,10 +105,11 @@ public sealed class SettingsManagerSecurityTests : IDisposable
             AppRootPath = @"D:\PocketMC\Instances",
             WindowBackdrop = "Mica"
         };
+        string undecryptablePayload = CreateCorruptedProtectedPayload();
         settings.CloudTokens["GoogleDrive"] = new CloudOAuthTokenSet
         {
             Provider = CloudBackupProviderType.GoogleDrive,
-            AccessToken = CreateCorruptedProtectedPayload(),
+            AccessToken = undecryptablePayload,
             RefreshToken = "refresh-token-plain"
         };
         settings.CloudTokens["OneDrive"] = new CloudOAuthTokenSet
@@ -110,7 +122,12 @@ public sealed class SettingsManagerSecurityTests : IDisposable
 
         AppSettings loaded = new SettingsManager(settingsPath).Load();
 
-        Assert.False(loaded.CloudTokens.ContainsKey("GoogleDrive"));
+        // Data-loss regression: the undecryptable GoogleDrive blobs are retained (re-persisted on
+        // Save), not removed — so a DPAPI failure under a different account no longer wipes the
+        // provider. The healthy OneDrive provider is still decrypted and kept.
+        Assert.True(loaded.CloudTokens.ContainsKey("GoogleDrive"));
+        Assert.Equal(undecryptablePayload, loaded.CloudTokens["GoogleDrive"].AccessToken);
+        Assert.Equal("refresh-token-plain", loaded.CloudTokens["GoogleDrive"].RefreshToken);
         Assert.True(loaded.CloudTokens.ContainsKey("OneDrive"));
         Assert.Equal("one-access-token", loaded.CloudTokens["OneDrive"].AccessToken);
         Assert.Equal(@"D:\PocketMC\Instances", loaded.AppRootPath);

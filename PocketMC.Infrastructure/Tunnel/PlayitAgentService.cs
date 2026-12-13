@@ -70,6 +70,7 @@ namespace PocketMC.Infrastructure.Tunnel
         private CancellationTokenSource? _networkChangeCancellation;
         private readonly object _networkEventLock = new();
         private readonly SemaphoreSlim _runtimeCheckGate = new(1, 1);
+        private readonly object _downloadStateGate = new();
         private volatile bool _isDownloadingBinary;
         private string? _validatedRuntimePath;
         private long _validatedRuntimeLength;
@@ -176,8 +177,9 @@ namespace PocketMC.Infrastructure.Tunnel
             _stateMachine.TransitionTo(PlayitAgentState.Starting);
 
             string logPath = Path.Combine(_applicationState.GetRequiredAppRootPath(), "tunnel", "playit-agent.log");
-            string arguments = $"--secret-path \"{tomlPath}\"";
-            _processManager.Start(playitPath, logPath, arguments);
+            string socketPath = $@"\\.\pipe\pocketmc-playit-{Environment.ProcessId}";
+            // ArgumentList passes each option and path intact; isolating socket_path avoids colliding with external Playit services.
+            _processManager.Start(playitPath, logPath, "--secret-path", tomlPath, "--socket-path", socketPath);
             string startMsg = $"INFO: playit.exe started (PID: {_processManager.ProcessId})";
             _processManager.Log(startMsg);
             AppendLog($"[{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}] {startMsg}");
@@ -285,7 +287,8 @@ namespace PocketMC.Infrastructure.Tunnel
             {
                 try
                 {
-                    return File.ReadLines(logPath).TakeLast(500).ToList();
+                    // Bounded tail read: does not materialize the entire log file.
+                    return PocketMC.Domain.Storage.LogTailReader.ReadTailLines(logPath, 500);
                 }
                 catch
                 {
@@ -381,37 +384,39 @@ namespace PocketMC.Infrastructure.Tunnel
             var partner = _applicationState.Settings.PlayitPartnerConnection;
             if (partner == null || string.IsNullOrWhiteSpace(partner.AgentId) || partner.AgentId != agentId)
             {
-                var settings = _settingsManager.Load();
-                settings.PlayitPartnerConnection ??= new PlayitPartnerConnection();
-                settings.PlayitPartnerConnection.AgentId = agentId;
-                if (string.IsNullOrWhiteSpace(settings.PlayitPartnerConnection.AgentVersion))
+                AppSettings updated = _settingsManager.Update(s =>
                 {
-                    settings.PlayitPartnerConnection.AgentVersion = PlayitRuntimeManifest.TargetVersion;
-                }
-                _settingsManager.Save(settings);
-                _applicationState.ApplySettings(settings);
+                    s.PlayitPartnerConnection ??= new PlayitPartnerConnection();
+                    s.PlayitPartnerConnection.AgentId = agentId;
+                    if (string.IsNullOrWhiteSpace(s.PlayitPartnerConnection.AgentVersion))
+                    {
+                        s.PlayitPartnerConnection.AgentVersion = PlayitRuntimeManifest.TargetVersion;
+                    }
+                    return s;
+                });
+                _applicationState.ApplySettings(updated);
                 _logger.LogInformation("Updated Playit Agent ID from runtime log: {AgentId}", agentId);
             }
         }
 
         private void SyncAgentVersionIfChanged(string version)
         {
-            var settings = _settingsManager.Load();
-            bool changed = false;
-            if (settings.PlayitVersion != version)
-            {
-                settings.PlayitVersion = version;
-                changed = true;
-            }
-            if (settings.PlayitPartnerConnection != null && settings.PlayitPartnerConnection.AgentVersion != version)
-            {
-                settings.PlayitPartnerConnection.AgentVersion = version;
-                changed = true;
-            }
+            AppSettings current = _settingsManager.Load();
+            bool changed = current.PlayitVersion != version
+                || current.PlayitPartnerConnection?.AgentVersion != version;
             if (changed)
             {
-                _settingsManager.Save(settings);
-                _applicationState.ApplySettings(settings);
+                AppSettings updated = _settingsManager.Update(s =>
+                {
+                    s.PlayitVersion = version;
+                    if (s.PlayitPartnerConnection?.AgentVersion != version)
+                    {
+                        s.PlayitPartnerConnection ??= new PlayitPartnerConnection();
+                        s.PlayitPartnerConnection.AgentVersion = version;
+                    }
+                    return s;
+                });
+                _applicationState.ApplySettings(updated);
                 _logger.LogInformation("Updated Playit Agent version in settings: {Version}", version);
             }
         }
@@ -615,14 +620,37 @@ namespace PocketMC.Infrastructure.Tunnel
 
         public async Task DownloadAgentAsync()
         {
-            if (_isDownloadingBinary) return;
-            _downloadCancellation?.Cancel();
-            _downloadCancellation = new CancellationTokenSource();
+            CancellationTokenSource cancellation;
+            lock (_downloadStateGate)
+            {
+                // Claiming the flag and installing the token must be one step; two clicks racing
+                // here otherwise dispose each other's source and cancel a download they do not own.
+                if (_isDownloadingBinary) return;
+
+                _isDownloadingBinary = true;
+                cancellation = new CancellationTokenSource();
+                _downloadCancellation?.Dispose();
+                _downloadCancellation = cancellation;
+            }
+
             try
             {
-                await EnsurePlayitRuntimeAsync(_downloadCancellation.Token);
+                await EnsurePlayitRuntimeAsync(cancellation.Token);
             }
-            finally { _downloadCancellation?.Dispose(); _downloadCancellation = null; }
+            finally
+            {
+                lock (_downloadStateGate)
+                {
+                    if (ReferenceEquals(_downloadCancellation, cancellation))
+                    {
+                        _downloadCancellation = null;
+                    }
+
+                    _isDownloadingBinary = false;
+                }
+
+                cancellation.Dispose();
+            }
         }
 
         public async Task<bool> EnsurePlayitRuntimeAsync(CancellationToken token = default)

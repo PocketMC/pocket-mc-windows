@@ -6,13 +6,13 @@ namespace PocketMC.Infrastructure.Tunnel;
 
 public static class PlayitRuntimeManifest
 {
-    public static Version MinimumSupportedVersion { get; } = new(1, 0, 10);
+    public static Version MinimumSupportedVersion { get; } = new(2, 1, 0);
     public static Version? MaximumSupportedVersion { get; } = null;
     public static string TargetVersion => MinimumSupportedVersion.ToString(3);
     public static string Platform => "windows-x64";
     public static string ExecutableName => "playit.exe";
-    public static string DownloadUrl => $"https://github.com/playit-cloud/playit-agent/releases/download/v{TargetVersion}/playit-windows-x86_64-signed.exe";
-    public const string ExpectedSha256 = "2dbdaad119844cbbc062cc9774b8b462afa5f1b4b7832a9fc5ef4676cae887cf";
+    public static string DownloadUrl => $"https://github.com/playit-cloud/playit-agent/releases/download/v{TargetVersion}/playitd-windows-x86_64-signed.exe";
+    public const string ExpectedSha256 = "0d41b44091894fa9f4648264bf6a5dd3e11d17ba2ebcb9ebf7f5f5e0d7613fd6";
 
     public static bool IsCompatibleVersion(Version version)
         => version >= MinimumSupportedVersion &&

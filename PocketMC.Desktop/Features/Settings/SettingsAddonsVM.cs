@@ -1,5 +1,6 @@
 using PocketMC.Desktop.Features.Marketplace;
 using PocketMC.Desktop.Features.Mods;
+using PocketMC.Desktop.Localization;
 using PocketMC.Desktop.Core.Interfaces;
 using PocketMC.Domain.Models;
 using System;
@@ -52,6 +53,7 @@ namespace PocketMC.Desktop.Features.Settings
         private readonly Func<bool> _isRunningCheck;
         private readonly Action _onAddonChanged;
         private readonly AddonManifestService _manifestService;
+        private readonly SemaphoreSlim _localImportGate = new(1, 1);
         private readonly AddonInventoryService _inventoryService;
         private readonly AddonToggleService _toggleService;
         private readonly AddonUpdateCheckService _updateCheckService;
@@ -109,7 +111,7 @@ namespace PocketMC.Desktop.Features.Settings
 
         public bool IsServerRunning => _isRunningCheck();
         public bool ShowServerRunningAddonMessage => IsServerRunning && (_allMods.Count > 0 || _allPlugins.Count > 0 || _allBehaviorPacks.Count > 0 || _allResourcePacks.Count > 0);
-        public string ServerRunningAddonMessage => "Stop the server before enabling or disabling mods/plugins/packs.";
+        public string ServerRunningAddonMessage => L.T("Stop the server before enabling or disabling mods/plugins/packs.");
 
         private bool _autoUpdateAddons;
         public bool AutoUpdateAddons { get => _autoUpdateAddons; set { if (SetProperty(ref _autoUpdateAddons, value)) _onAddonChanged(); } }
@@ -155,7 +157,7 @@ namespace PocketMC.Desktop.Features.Settings
         }
 
         public ICommand SelectBedrockTabCommand { get; }
-        public string SearchPlaceholder => IsBedrockDedicated ? "Search add-ons and packs..." : "Search plugins and mods...";
+        public string SearchPlaceholder => IsBedrockDedicated ? L.T("Search add-ons and packs...") : L.T("Search plugins and mods...");
 
         // ── Engine predicates ────────────────────────────────────────────
         public bool ShowVanillaWarning => _metadata.ServerType?.StartsWith("Vanilla", StringComparison.OrdinalIgnoreCase) == true;
@@ -395,7 +397,7 @@ namespace PocketMC.Desktop.Features.Settings
                 }
                 catch (Exception ex)
                 {
-                    _dialogService.ShowMessage("Error", $"Could not delete {mod.FileName}: {ex.Message}", DialogType.Error);
+                    _dialogService.ShowMessage("Error", L.F("Could not delete {0}: {1}", mod.FileName, ex.Message), DialogType.Error);
                 }
             }
 
@@ -408,7 +410,7 @@ namespace PocketMC.Desktop.Features.Settings
                 }
                 catch (Exception ex)
                 {
-                    _dialogService.ShowMessage("Error", $"Could not delete {plugin.FileName}: {ex.Message}", DialogType.Error);
+                    _dialogService.ShowMessage("Error", L.F("Could not delete {0}: {1}", plugin.FileName, ex.Message), DialogType.Error);
                 }
             }
 
@@ -511,7 +513,7 @@ namespace PocketMC.Desktop.Features.Settings
                 {
                     IncompatibleWarningMessage = incompatibleCount == 1
                         ? "1 of your installed add-ons appears to be incompatible with this server. Would you like to automatically remove it?"
-                        : $"{incompatibleCount} of your installed add-ons appear to be incompatible with this server. Would you like to automatically remove them?";
+                        : L.F("{0} of your installed add-ons appear to be incompatible with this server. Would you like to automatically remove them?", incompatibleCount);
                     ShowIncompatibleWarning = true;
                 }
                 else
@@ -536,22 +538,25 @@ namespace PocketMC.Desktop.Features.Settings
 
         public void RefreshRunningState()
         {
-            foreach (var plugin in _allPlugins)
+            DispatchToUI(() =>
             {
-                plugin.CanEnable = plugin.IsDisabled && !IsServerRunning;
-                plugin.CanDisable = !plugin.IsDisabled && !IsServerRunning;
-            }
+                bool running = _isRunningCheck();
+                foreach (var plugin in _allPlugins)
+                {
+                    plugin.CanEnable = plugin.IsDisabled && !running;
+                    plugin.CanDisable = !plugin.IsDisabled && !running;
+                }
 
-            foreach (var mod in _allMods)
-            {
-                mod.CanEnable = mod.IsDisabled && !IsServerRunning;
-                mod.CanDisable = !mod.IsDisabled && !IsServerRunning;
-            }
+                foreach (var mod in _allMods)
+                {
+                    mod.CanEnable = mod.IsDisabled && !running;
+                    mod.CanDisable = !mod.IsDisabled && !running;
+                }
 
-            OnPropertyChanged(nameof(IsServerRunning));
-            OnPropertyChanged(nameof(ShowServerRunningAddonMessage));
-            ApplyFiltersAndSort();
-            CommandManager.InvalidateRequerySuggested();
+                OnPropertyChanged(nameof(IsServerRunning));
+                OnPropertyChanged(nameof(ShowServerRunningAddonMessage));
+                CommandManager.InvalidateRequerySuggested();
+            });
         }
 
         // ── Bedrock addon management ──────────────────────────────────────
@@ -671,41 +676,32 @@ namespace PocketMC.Desktop.Features.Settings
             if (pack == null) return;
             if (_isRunningCheck())
             {
+                pack.NotifyToggleBinding();
                 _dialogService.ShowMessage("Server is Running", ServerRunningAddonMessage, DialogType.Warning);
                 return;
             }
 
+            var list = pack.PackType == BedrockPackType.Behavior ? _allBehaviorPacks : _allResourcePacks;
+            var previousOrders = list.Select(p => (Pack: p, p.LoadOrder)).ToList();
+
             bool targetState = !pack.IsEnabled;
             pack.IsEnabled = targetState;
 
-            var collection = pack.PackType == BedrockPackType.Behavior ? BehaviorPacks : ResourcePacks;
-            var list = pack.PackType == BedrockPackType.Behavior ? _allBehaviorPacks : _allResourcePacks;
-            var activePacks = list.Where(p => p.IsEnabled).ToList();
+            var activePacks = list
+                .Where(p => p.IsEnabled)
+                .OrderBy(p => p.LoadOrder > 0 ? p.LoadOrder : int.MaxValue)
+                .ThenBy(p => ReferenceEquals(p, pack) ? 1 : 0)
+                .ToList();
 
-            if (targetState)
+            int order = 1;
+            foreach (var activePack in activePacks)
             {
-                pack.LoadOrder = activePacks.Count;
-                int curIdx = collection.IndexOf(pack);
-                int targetIdx = activePacks.Count - 1;
-                if (curIdx >= 0 && targetIdx >= 0 && curIdx != targetIdx)
-                {
-                    collection.Move(curIdx, targetIdx);
-                }
+                activePack.LoadOrder = order++;
             }
-            else
+
+            if (!targetState)
             {
                 pack.LoadOrder = -1;
-                int order = 1;
-                foreach (var p in activePacks)
-                {
-                    p.LoadOrder = order++;
-                }
-                int curIdx = collection.IndexOf(pack);
-                int targetIdx = activePacks.Count;
-                if (curIdx >= 0 && targetIdx >= 0 && curIdx < targetIdx)
-                {
-                    collection.Move(curIdx, targetIdx);
-                }
             }
 
             try
@@ -715,9 +711,13 @@ namespace PocketMC.Desktop.Features.Settings
             }
             catch (Exception ex)
             {
-                // Revert on failure
+                // Revert toggled state and all renumbered LoadOrder values on failure.
                 pack.IsEnabled = !targetState;
-                _dialogService.ShowMessage("Error", $"Could not toggle pack: {ex.Message}", DialogType.Error);
+                foreach (var (snapshotPack, previousOrder) in previousOrders)
+                {
+                    snapshotPack.LoadOrder = previousOrder;
+                }
+                _dialogService.ShowMessage("Error", L.F("Could not toggle pack: {0}", ex.Message), DialogType.Error);
             }
         }
 
@@ -760,7 +760,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
             catch (Exception ex)
             {
-                _dialogService.ShowMessage("Error", $"Could not reorder pack: {ex.Message}", DialogType.Error);
+                _dialogService.ShowMessage("Error", L.F("Could not reorder pack: {0}", ex.Message), DialogType.Error);
             }
         }
 
@@ -785,7 +785,7 @@ namespace PocketMC.Desktop.Features.Settings
             if (pack == null) return;
 
             string packTypeStr = pack.PackType == BedrockPackType.Behavior ? "behavior" : "resource";
-            if (await _dialogService.ShowDialogAsync("Confirm Delete", $"Permanently remove {packTypeStr} pack '{pack.DisplayName}'?\n\nThis will remove it from your world and delete the pack files from disk.", DialogType.Question) != DialogResult.Yes)
+            if (await _dialogService.ShowDialogAsync("Confirm Delete", L.F("Permanently remove {0} pack '{1}'?\n\nThis will remove it from your world and delete the pack files from disk.", packTypeStr, pack.DisplayName), DialogType.Question) != DialogResult.Yes)
                 return;
 
             try
@@ -805,7 +805,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
             catch (Exception ex)
             {
-                _dialogService.ShowMessage("Error", $"Could not delete pack: {ex.Message}", DialogType.Error);
+                _dialogService.ShowMessage("Error", L.F("Could not delete pack: {0}", ex.Message), DialogType.Error);
             }
         }
 
@@ -837,7 +837,7 @@ namespace PocketMC.Desktop.Features.Settings
                         progress.Report(new ProgressDialogUpdate
                         {
                             Percentage = pct,
-                            Message = $"Importing ({i + 1}/{files.Length}): {fileName}..."
+                            Message = L.F("Importing ({0}/{1}): {2}...", i + 1, files.Length, fileName)
                         });
 
                         try
@@ -854,7 +854,7 @@ namespace PocketMC.Desktop.Features.Settings
                     progress.Report(new ProgressDialogUpdate
                     {
                         Percentage = 100.0,
-                        Message = "Finalizing add-on import..."
+                        Message = L.T("Finalizing add-on import...")
                     });
                 });
 
@@ -869,7 +869,7 @@ namespace PocketMC.Desktop.Features.Settings
             }
             else if (successCount > 0)
             {
-                _dialogService.ShowMessage("Installed", $"{successCount} Bedrock pack(s) installed and registered in your world successfully.", DialogType.Information);
+                _dialogService.ShowMessage("Installed", L.F("{0} Bedrock pack(s) installed and registered in your world successfully.", successCount), DialogType.Information);
             }
         }
 
@@ -966,15 +966,23 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task AddPluginAsync()
         {
-            string filter = IsPocketmine ? "PHAR Files (*.phar)|*.phar" : "JAR Files (*.jar)|*.jar";
-            var files = await _dialogService.OpenFilesDialogAsync("Select Plugin(s)", filter);
-            if (files == null || files.Length == 0) return;
+            if (!await _localImportGate.WaitAsync(0))
+            {
+                return;
+            }
 
-            await _dialogService.ShowProgressDialogAsync(
-                "Importing Plugins",
-                "Preparing to import plugins...",
-                async (progress) =>
-                {
+            try
+            {
+                string filter = IsPocketmine ? "PHAR Files (*.phar)|*.phar" : "JAR Files (*.jar)|*.jar";
+                var files = await _dialogService.OpenFilesDialogAsync("Select Plugin(s)", filter);
+                if (files == null || files.Length == 0) return;
+
+                var queuedDependencyRoots = new List<MarketplaceVersion>();
+                await _dialogService.ShowProgressDialogAsync(
+                    "Importing Plugins",
+                    "Preparing to import plugins...",
+                    async (progress) =>
+                    {
                     for (int i = 0; i < files.Length; i++)
                     {
                         var f = files[i];
@@ -983,7 +991,7 @@ namespace PocketMC.Desktop.Features.Settings
                         progress.Report(new ProgressDialogUpdate
                         {
                             Percentage = pct,
-                            Message = $"Importing ({i + 1}/{files.Length}): {currentFileName}..."
+                            Message = L.F("Importing ({0}/{1}): {2}...", i + 1, files.Length, currentFileName)
                         });
 
                         PocketMC.Domain.Models.JavaModMetadata? metadata = null;
@@ -995,28 +1003,28 @@ namespace PocketMC.Desktop.Features.Settings
                             if (metadata.IsCorrupt)
                             {
                                 var res = await _dialogService.ShowDialogAsync("Corrupt JAR Archive",
-                                    $"The file '{System.IO.Path.GetFileName(f)}' appears to be corrupt or is not a valid JAR file.\n\nDo you want to install it anyway?",
+                                    L.F("The file '{0}' appears to be corrupt or is not a valid JAR file.\n\nDo you want to install it anyway?", System.IO.Path.GetFileName(f)),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (metadata.LoaderType != "Plugin" && metadata.LoaderType != "Unknown")
                             {
                                 var res = await _dialogService.ShowDialogAsync("Incompatible Add-on",
-                                    $"The file '{System.IO.Path.GetFileName(f)}' is a {metadata.LoaderType} mod, not a server plugin. This server is running {_metadata.ServerType} which requires plugins (Paper/Spigot/Bukkit).\n\nDo you want to install it anyway?",
+                                    L.F("The file '{0}' is a {1} mod, not a server plugin. This server is running {2} which requires plugins (Paper/Spigot/Bukkit).\n\nDo you want to install it anyway?", System.IO.Path.GetFileName(f), metadata.LoaderType, _metadata.ServerType),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (metadata.LoaderType == "Unknown")
                             {
                                 var res = await _dialogService.ShowDialogAsync("Missing Metadata",
-                                    $"The file '{System.IO.Path.GetFileName(f)}' does not contain plugin metadata (plugin.yml or paper-plugin.yml). Are you sure that this is a valid plugin you want to install?",
+                                    L.F("The file '{0}' does not contain plugin metadata (plugin.yml or paper-plugin.yml). Are you sure that this is a valid plugin you want to install?", System.IO.Path.GetFileName(f)),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (metadata.IsClientOnly)
                             {
                                 var res = await _dialogService.ShowDialogAsync("Client-Only Add-on",
-                                    $"The file '{System.IO.Path.GetFileName(f)}' appears to be client-side only.\n\nDo you want to install it anyway?",
+                                    L.F("The file '{0}' appears to be client-side only.\n\nDo you want to install it anyway?", System.IO.Path.GetFileName(f)),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
@@ -1027,14 +1035,23 @@ namespace PocketMC.Desktop.Features.Settings
                                 if (IsApiVersionIncompatible(metadata.ApiVersion, _metadata.MinecraftVersion))
                                 {
                                     var res = await _dialogService.ShowDialogAsync("Incompatible API Version",
-                                        $"'{System.IO.Path.GetFileName(f)}' requires api-version {metadata.ApiVersion}, but this server is running Minecraft {_metadata.MinecraftVersion}. The plugin may not load correctly.\n\nDo you want to install it anyway?",
+                                        L.F("'{0}' requires api-version {1}, but this server is running Minecraft {2}. The plugin may not load correctly.\n\nDo you want to install it anyway?", System.IO.Path.GetFileName(f), metadata.ApiVersion, _metadata.MinecraftVersion),
                                         DialogType.Question);
                                     if (res != DialogResult.Yes) continue;
                                 }
                             }
+                        }
 
-                            // Dependency display
-                            if (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0)
+                        // Modrinth SHA-1 lookup (gives exact ProjectId for duplicate checks and structured dependency auto-install)
+                        (MarketplaceVersion? modrinthMatch, MarketplaceProjectInfo? modrinthProject, string? jarSha1) = IsPocketmine
+                            ? (null, null, null)
+                            : await LookupLocalJarOnModrinthAsync(f);
+
+                        if (metadata != null)
+                        {
+                            // Dependency display fallback only when Modrinth could not identify this file
+                            if ((modrinthMatch == null || modrinthMatch.Dependencies.Count == 0) &&
+                                (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0))
                             {
                                 var depList = new List<string>();
                                 foreach (var dep in metadata.RequiredDependencies)
@@ -1042,44 +1059,41 @@ namespace PocketMC.Desktop.Features.Settings
                                 foreach (var dep in metadata.OptionalDependencies)
                                     depList.Add($"[Optional] {dep}");
 
-                                _dialogService.ShowMessage("Plugin Dependencies",
-                                    $"The plugin '{metadata.DisplayName}' has the following dependencies. You must download and install them separately for the plugin to work properly:\n\n{string.Join("\n", depList)}",
+                                _dialogService.ShowMessage(L.T("Plugin Dependencies"),
+                                    L.F("The plugin '{0}' has the following dependencies. You must download and install them separately for the plugin to work properly:\n\n{1}", metadata.DisplayName, string.Join("\n", depList)),
                                     DialogType.Information);
                             }
                         }
 
                         // Step 5: Check for existing plugin
                         string newFileName = System.IO.Path.GetFileName(f);
-                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName) ? System.IO.Path.GetFileNameWithoutExtension(f) : metadata.DisplayName;
+                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName)
+                            ? (modrinthProject?.Title ?? System.IO.Path.GetFileNameWithoutExtension(f))
+                            : metadata.DisplayName;
                         string modId = metadata?.ModId ?? "";
 
                         var existingPlugin = Plugins.FirstOrDefault(p =>
-                        {
-                            if (string.Equals(p.FileName, newFileName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectTitle) && string.Equals(p.ManifestEntry.ProjectTitle, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectSlug))
-                            {
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            }
-                            string pNameNoExt = System.IO.Path.GetFileNameWithoutExtension(p.FileName);
-                            if (!string.IsNullOrWhiteSpace(displayName) && pNameNoExt.StartsWith(displayName + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(modId) && pNameNoExt.StartsWith(modId + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            return false;
-                        });
+                            IsMatchingExistingAddon(
+                                p.FileName,
+                                p.ManifestEntry,
+                                newFileName,
+                                displayName,
+                                modId,
+                                modrinthMatch,
+                                modrinthProject));
 
                         if (existingPlugin != null)
                         {
                             var overwriteRes = await _dialogService.ShowDialogAsync("Plugin Already Exists", 
-                                $"The plugin '{displayName}' appears to be already installed as '{existingPlugin.FileName}'.\n\nDo you want to replace it?", DialogType.Warning);
+                                L.F("The plugin '{0}' appears to be already installed as '{1}'.\n\nDo you want to replace it?", displayName, existingPlugin.FileName), DialogType.Warning);
                             
                             if (overwriteRes != DialogResult.Yes) continue;
                             
-                            if (!string.Equals(existingPlugin.FileName, newFileName, StringComparison.OrdinalIgnoreCase))
+                            if (!string.Equals(existingPlugin.FileName, newFileName, StringComparison.OrdinalIgnoreCase) || existingPlugin.IsDisabled)
                             {
-                                var oldFilePath = System.IO.Path.Combine(_serverDir, "plugins", existingPlugin.FileName);
+                                var oldFilePath = !string.IsNullOrWhiteSpace(existingPlugin.Path)
+                                    ? existingPlugin.Path
+                                    : System.IO.Path.Combine(_serverDir, "plugins", existingPlugin.FileName);
                                 if (File.Exists(oldFilePath)) File.Delete(oldFilePath);
                                 
                                 await _manifestService.UnregisterByFileNameAsync(_serverDir, existingPlugin.FileName);
@@ -1093,18 +1107,256 @@ namespace PocketMC.Desktop.Features.Settings
                         string targetFile = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(f));
                         await FileUtils.CopyFileAsync(f, targetFile, true);
                         
-                        await TryLinkModrinthByHashAsync(targetFile);
+                        if (modrinthMatch != null)
+                        {
+                            await RegisterLocalModrinthJarAsync(targetFile, modrinthMatch, modrinthProject, jarSha1);
+                            if (modrinthMatch.Dependencies.Count > 0)
+                            {
+                                queuedDependencyRoots.Add(modrinthMatch);
+                            }
+                        }
+                        else
+                        {
+                            await TryLinkModrinthByHashAsync(targetFile);
+                        }
                     }
 
                     progress.Report(new ProgressDialogUpdate
                     {
                         Percentage = 100.0,
-                        Message = "Finalizing plugin import..."
+                        Message = L.T("Finalizing plugin import...")
                     });
                 });
 
             LoadAddons(); 
             _onAddonChanged();
+            await InstallQueuedLocalModrinthDependenciesAsync(queuedDependencyRoots);
+            }
+            finally
+            {
+                _localImportGate.Release();
+            }
+        }
+
+        private async Task<(MarketplaceVersion? Version, MarketplaceProjectInfo? Project, string? Sha1)> LookupLocalJarOnModrinthAsync(string filePath)
+        {
+            try
+            {
+                var modrinthService = _serviceProvider.GetService(typeof(ModrinthService)) as ModrinthService;
+                if (modrinthService == null || !File.Exists(filePath)) return (null, null, null);
+
+                using var sha1 = System.Security.Cryptography.SHA1.Create();
+                await using var stream = File.OpenRead(filePath);
+                byte[] hashBytes = await sha1.ComputeHashAsync(stream);
+                string hash = Convert.ToHexString(hashBytes).ToLowerInvariant();
+
+                var version = await modrinthService.GetVersionByHashAsync(hash, "sha1", _metadata.Compatibility.CompatibleLoaderNames);
+                if (version == null || string.IsNullOrWhiteSpace(version.ProjectId))
+                {
+                    return (null, null, hash);
+                }
+
+                version.Hash ??= hash;
+                version.HashType ??= "sha1";
+                version.Sha1Hash ??= hash;
+                var projectInfo = await modrinthService.GetProjectInfoAsync(version.ProjectId);
+                return (version, projectInfo, hash);
+            }
+            catch
+            {
+                return (null, null, null);
+            }
+        }
+
+        private Task RegisterLocalModrinthJarAsync(
+            string targetFile,
+            MarketplaceVersion version,
+            MarketplaceProjectInfo? projectInfo,
+            string? sha1)
+        {
+            string title = projectInfo?.Title ?? (!string.IsNullOrWhiteSpace(version.ProjectTitle) ? version.ProjectTitle : Path.GetFileNameWithoutExtension(targetFile));
+            string? versionLabel = !string.IsNullOrWhiteSpace(version.VersionNumber)
+                ? version.VersionNumber
+                : (string.IsNullOrWhiteSpace(version.Name) ? null : version.Name);
+            string loader = string.IsNullOrWhiteSpace(version.SelectedLoader)
+                ? _metadata.Compatibility.LoaderName
+                : version.SelectedLoader.ToLowerInvariant();
+            string? mcVer = !string.IsNullOrWhiteSpace(version.MatchedMinecraftVersion)
+                ? version.MatchedMinecraftVersion
+                : _metadata.MinecraftVersion;
+
+            return _manifestService.RegisterInstallAsync(
+                _serverDir,
+                "Modrinth",
+                version.ProjectId,
+                version.Id,
+                Path.GetFileName(targetFile),
+                title,
+                projectInfo?.IconUrl ?? version.IconUrl,
+                title,
+                projectInfo?.ClientSide ?? version.ClientSide,
+                projectInfo?.ServerSide ?? version.ServerSide,
+                sha1 ?? version.Hash,
+                (sha1 ?? version.Sha1Hash) != null ? "sha1" : version.HashType,
+                mcVer,
+                loader,
+                downloadUrl: version.DownloadUrl,
+                projectSlug: projectInfo?.Slug,
+                versionName: versionLabel);
+        }
+
+        internal static bool IsMatchingExistingAddon(
+            string existingFileName,
+            AddonManifestEntry? existingManifest,
+            string newFileName,
+            string displayName,
+            string modId,
+            MarketplaceVersion? matchedVersion,
+            MarketplaceProjectInfo? matchedProject)
+        {
+            if (string.Equals(existingFileName, newFileName, StringComparison.OrdinalIgnoreCase)) return true;
+
+            if (matchedVersion != null && existingManifest != null &&
+                existingManifest.Provider.Equals("Modrinth", StringComparison.OrdinalIgnoreCase) &&
+                existingManifest.ProjectId.Equals(matchedVersion.ProjectId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (existingManifest != null)
+            {
+                if (!string.IsNullOrWhiteSpace(existingManifest.ProjectTitle) &&
+                    (string.Equals(existingManifest.ProjectTitle, displayName, StringComparison.OrdinalIgnoreCase) ||
+                     (!string.IsNullOrWhiteSpace(matchedProject?.Title) && string.Equals(existingManifest.ProjectTitle, matchedProject.Title, StringComparison.OrdinalIgnoreCase))))
+                {
+                    return true;
+                }
+
+                if (!string.IsNullOrWhiteSpace(existingManifest.ProjectSlug))
+                {
+                    if (string.Equals(existingManifest.ProjectSlug, displayName, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(existingManifest.ProjectSlug, modId, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(matchedProject?.Slug) && string.Equals(existingManifest.ProjectSlug, matchedProject.Slug, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            string existingStem = Path.GetFileNameWithoutExtension(existingFileName);
+            if (!string.IsNullOrWhiteSpace(displayName) && existingStem.StartsWith(displayName + "-", StringComparison.OrdinalIgnoreCase)) return true;
+            if (!string.IsNullOrWhiteSpace(modId) && existingStem.StartsWith(modId + "-", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(existingStem, displayName, StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(existingStem, modId, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        private async Task InstallQueuedLocalModrinthDependenciesAsync(IReadOnlyList<MarketplaceVersion> matchedRoots)
+        {
+            if (matchedRoots.Count == 0) return;
+
+            var modrinthService = _serviceProvider.GetService(typeof(ModrinthService)) as ModrinthService;
+            var resolver = _serviceProvider.GetService(typeof(DependencyResolverService)) as DependencyResolverService;
+            var installer = _serviceProvider.GetService(typeof(MarketplaceFileInstaller)) as MarketplaceFileInstaller;
+            if (modrinthService == null || resolver == null || installer == null) return;
+
+            var resolved = new List<ResolvedDependency>();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var root in matchedRoots)
+            {
+                string rootLoader = string.IsNullOrWhiteSpace(root.SelectedLoader)
+                    ? _metadata.Compatibility.LoaderName
+                    : root.SelectedLoader;
+                var deps = await resolver.ResolveDependenciesForVersionAsync(
+                    modrinthService,
+                    _serverDir,
+                    root,
+                    _metadata.MinecraftVersion,
+                    rootLoader,
+                    _metadata.Compatibility);
+
+                foreach (var dep in deps)
+                {
+                    var existing = resolved.FirstOrDefault(r =>
+                        r.ProjectId.Equals(dep.ProjectId, StringComparison.OrdinalIgnoreCase) ||
+                        (!string.IsNullOrWhiteSpace(dep.IdAlias) && r.ProjectId.Equals(dep.IdAlias, StringComparison.OrdinalIgnoreCase)));
+                    if (existing != null)
+                    {
+                        if (dep.Type == DependencyType.Incompatible && existing.Type != DependencyType.Incompatible)
+                        {
+                            existing.Type = DependencyType.Incompatible;
+                            existing.IsSelected = false;
+                            existing.IsCheckboxEnabled = false;
+                            existing.Warning = dep.Warning ?? "Conflicts with another imported add-on.";
+                        }
+                        else if (dep.Type == DependencyType.Required && existing.Type == DependencyType.Optional && existing.Type != DependencyType.Incompatible)
+                        {
+                            existing.Type = DependencyType.Required;
+                            if (!existing.IsAlreadyInstalled) existing.IsSelected = true;
+                            existing.IsCheckboxEnabled = existing.IsAlreadyInstalled;
+                        }
+                        continue;
+                    }
+
+                    resolved.Add(dep);
+                }
+            }
+
+            bool hasActionableOrBlocking = resolved.Any(d =>
+                (!d.IsAlreadyInstalled && (d.IsSelected || d.IsCheckboxEnabled)) ||
+                d.Type == DependencyType.Incompatible ||
+                d.HasError);
+
+            if (!hasActionableOrBlocking) return;
+
+            var confVm = new DependencyConfirmationViewModel(resolved);
+            var confWindow = new DependencyConfirmationWindow(confVm)
+            {
+                Owner = GetActiveOwnerWindow()
+            };
+            if (confWindow.ShowDialogWithResult() != true) return;
+
+            var itemsToInstall = resolved
+                .Where(d => d.IsSelected)
+                .Select(item => new AddonInstallRowViewModel { ResolvedItem = item })
+                .ToList();
+
+            if (itemsToInstall.Count == 0) return;
+
+            var installDialog = new AddonInstallDialogWindow
+            {
+                Owner = GetActiveOwnerWindow()
+            };
+            installDialog.SetItems(itemsToInstall);
+            installDialog.InstallAction = async (row, progress, ct) =>
+            {
+                await resolver.InstallResolvedAddonAsync(
+                    installer,
+                    _serverDir,
+                    row.ResolvedItem,
+                    _metadata.Compatibility,
+                    _metadata.MinecraftVersion,
+                    progress,
+                    ct);
+            };
+            installDialog.OnAllInstallsCompleted = () =>
+            {
+                if (installDialog.AnyInstalled)
+                {
+                    LoadAddons();
+                    _onAddonChanged();
+                }
+            };
+            installDialog.ShowDialog();
+        }
+
+        private static System.Windows.Window? GetActiveOwnerWindow()
+        {
+            var win = System.Windows.Application.Current?.MainWindow;
+            return win != null && win.IsLoaded && win.IsVisible && System.Windows.PresentationSource.FromVisual(win) != null
+                ? win
+                : null;
         }
 
         private async Task TryLinkModrinthByHashAsync(string filePath)
@@ -1178,7 +1430,7 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task DeletePluginAsync(string? path)
         {
-            if (path != null && await _dialogService.ShowDialogAsync("Confirm", $"Delete {System.IO.Path.GetFileName(path)}?", DialogType.Question) == DialogResult.Yes)
+            if (path != null && await _dialogService.ShowDialogAsync(L.T("Confirm"), L.F("Delete {0}?", System.IO.Path.GetFileName(path)), DialogType.Question) == DialogResult.Yes)
             {
                 try
                 {
@@ -1294,14 +1546,22 @@ namespace PocketMC.Desktop.Features.Settings
 
         private async Task AddModAsync()
         {
-            var files = await _dialogService.OpenFilesDialogAsync("Select Mod(s)", "JAR Files (*.jar)|*.jar");
-            if (files == null || files.Length == 0) return;
+            if (!await _localImportGate.WaitAsync(0))
+            {
+                return;
+            }
 
-            await _dialogService.ShowProgressDialogAsync(
-                "Importing Mods",
-                "Preparing to import mods...",
-                async (progress) =>
-                {
+            try
+            {
+                var files = await _dialogService.OpenFilesDialogAsync("Select Mod(s)", "JAR Files (*.jar)|*.jar");
+                if (files == null || files.Length == 0) return;
+
+                var queuedDependencyRoots = new List<MarketplaceVersion>();
+                await _dialogService.ShowProgressDialogAsync(
+                    "Importing Mods",
+                    "Preparing to import mods...",
+                    async (progress) =>
+                    {
                     for (int i = 0; i < files.Length; i++)
                     {
                         var f = files[i];
@@ -1310,7 +1570,7 @@ namespace PocketMC.Desktop.Features.Settings
                         progress.Report(new ProgressDialogUpdate
                         {
                             Percentage = pct,
-                            Message = $"Importing ({i + 1}/{files.Length}): {fileName}..."
+                            Message = L.F("Importing ({0}/{1}): {2}...", i + 1, files.Length, fileName)
                         });
 
                         PocketMC.Domain.Models.JavaModMetadata? metadata = null;
@@ -1320,59 +1580,65 @@ namespace PocketMC.Desktop.Features.Settings
                             metadata = PocketMC.Infrastructure.Mods.JavaModMetadataService.ScanJar(f, _metadata.ServerType);
                         }
 
+                        (MarketplaceVersion? modrinthMatch, MarketplaceProjectInfo? modrinthProject, string? jarSha1) =
+                            (IsBedrockDedicated || IsPocketmine)
+                                ? (null, null, null)
+                                : await LookupLocalJarOnModrinthAsync(f);
+
                         if (!IsBedrockDedicated && !IsPocketmine && metadata != null)
                         {
                             if (metadata.IsCorrupt)
                             {
                                 var res = await _dialogService.ShowDialogAsync("Corrupt JAR Archive",
-                                    $"The file '{fileName}' appears to be corrupt or is not a valid JAR file.\n\nDo you want to install it anyway?",
+                                    L.F("The file '{0}' appears to be corrupt or is not a valid JAR file.\n\nDo you want to install it anyway?", fileName),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (metadata.LoaderType == "Plugin" || metadata.HasPluginMetadata)
                             {
                                 var res = await _dialogService.ShowDialogAsync("Invalid Mod",
-                                    $"The file '{fileName}' is a Bukkit/Paper plugin, not a {_metadata.ServerType} mod. Plugins must be placed in the plugins folder.\n\nDo you want to install it anyway?",
+                                    L.F("The file '{0}' is a Bukkit/Paper plugin, not a {1} mod. Plugins must be placed in the plugins folder.\n\nDo you want to install it anyway?", fileName, _metadata.ServerType),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (metadata.LoaderType == "Unknown")
                             {
                                 var res = await _dialogService.ShowDialogAsync("Missing Metadata",
-                                    $"The file '{fileName}' does not contain mod metadata. Are you sure that this is a valid mod you want to install?",
+                                    L.F("The file '{0}' does not contain mod metadata. Are you sure that this is a valid mod you want to install?", fileName),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (!IsLoaderCompatible(metadata.LoaderType))
                             {
                                 var res = await _dialogService.ShowDialogAsync("Incompatible Mod Loader",
-                                    $"The mod '{fileName}' requires {metadata.LoaderType} mod loader, but this server is running {_metadata.ServerType}.\n\nDo you want to install it anyway?",
+                                    L.F("The mod '{0}' requires {1} mod loader, but this server is running {2}.\n\nDo you want to install it anyway?", fileName, metadata.LoaderType, _metadata.ServerType),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (metadata.IsClientOnly)
                             {
                                 var res = await _dialogService.ShowDialogAsync("Client-Only Mod",
-                                    $"The mod '{fileName}' is a client-side only mod and may not work on a dedicated server.\n\nDo you want to install it anyway?",
+                                    L.F("The mod '{0}' is a client-side only mod and may not work on a dedicated server.\n\nDo you want to install it anyway?", fileName),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (!PocketMC.Domain.Models.SemanticVersionHelper.IsCompatible(metadata.RequiredMinecraftVersion, _metadata.MinecraftVersion))
                             {
                                 var res = await _dialogService.ShowDialogAsync("Incompatible Minecraft Version",
-                                    $"The mod '{fileName}' requires Minecraft {metadata.RequiredMinecraftVersion}, but this server is running {_metadata.MinecraftVersion}.\n\nDo you want to install it anyway?",
+                                    L.F("The mod '{0}' requires Minecraft {1}, but this server is running {2}.\n\nDo you want to install it anyway?", fileName, metadata.RequiredMinecraftVersion, _metadata.MinecraftVersion),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
                             else if (!PocketMC.Domain.Models.SemanticVersionHelper.IsCompatible(metadata.RequiredLoaderVersion, _metadata.LoaderVersion))
                             {
                                 var res = await _dialogService.ShowDialogAsync("Incompatible Loader Version",
-                                    $"The mod '{fileName}' requires {metadata.LoaderType} Loader {metadata.RequiredLoaderVersion}, but this server is running {_metadata.LoaderVersion}.\n\nDo you want to install it anyway?",
+                                    L.F("The mod '{0}' requires {1} Loader {2}, but this server is running {3}.\n\nDo you want to install it anyway?", fileName, metadata.LoaderType, metadata.RequiredLoaderVersion, _metadata.LoaderVersion),
                                     DialogType.Warning);
                                 if (res != DialogResult.Yes) continue;
                             }
 
-                            if (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0)
+                            if ((modrinthMatch == null || modrinthMatch.Dependencies.Count == 0) &&
+                                (metadata.RequiredDependencies.Count > 0 || metadata.OptionalDependencies.Count > 0))
                             {
                                 var depList = new List<string>();
                                 foreach (var dep in metadata.RequiredDependencies)
@@ -1380,44 +1646,41 @@ namespace PocketMC.Desktop.Features.Settings
                                 foreach (var dep in metadata.OptionalDependencies)
                                     depList.Add($"[Optional] {dep}");
 
-                                _dialogService.ShowMessage("Mod Dependencies",
-                                    $"The mod '{metadata.DisplayName}' has the following dependencies. You must download and install them separately for the mod to work properly:\n\n{string.Join("\n", depList)}",
+                                _dialogService.ShowMessage(L.T("Mod Dependencies"),
+                                    L.F("The mod '{0}' has the following dependencies. You must download and install them separately for the mod to work properly:\n\n{1}", metadata.DisplayName, string.Join("\n", depList)),
                                     DialogType.Information);
                             }
                         }
 
                         // Check for existing mod
                         string newFileName = System.IO.Path.GetFileName(f);
-                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName) ? System.IO.Path.GetFileNameWithoutExtension(f) : metadata.DisplayName;
+                        string displayName = string.IsNullOrWhiteSpace(metadata?.DisplayName)
+                            ? (modrinthProject?.Title ?? System.IO.Path.GetFileNameWithoutExtension(f))
+                            : metadata.DisplayName;
                         string modId = metadata?.ModId ?? "";
 
                         var existingMod = Mods.FirstOrDefault(p =>
-                        {
-                            if (string.Equals(p.FileName, newFileName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectTitle) && string.Equals(p.ManifestEntry.ProjectTitle, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(p.ManifestEntry?.ProjectSlug))
-                            {
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                                if (string.Equals(p.ManifestEntry.ProjectSlug, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            }
-                            string pNameNoExt = System.IO.Path.GetFileNameWithoutExtension(p.FileName);
-                            if (!string.IsNullOrWhiteSpace(displayName) && pNameNoExt.StartsWith(displayName + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (!string.IsNullOrWhiteSpace(modId) && pNameNoExt.StartsWith(modId + "-", StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, displayName, StringComparison.OrdinalIgnoreCase)) return true;
-                            if (string.Equals(pNameNoExt, modId, StringComparison.OrdinalIgnoreCase)) return true;
-                            return false;
-                        });
+                            IsMatchingExistingAddon(
+                                p.FileName,
+                                p.ManifestEntry,
+                                newFileName,
+                                displayName,
+                                modId,
+                                modrinthMatch,
+                                modrinthProject));
 
                         if (existingMod != null)
                         {
                             var overwriteRes = await _dialogService.ShowDialogAsync("Mod Already Exists", 
-                                $"The mod '{displayName}' appears to be already installed as '{existingMod.FileName}'.\n\nDo you want to replace it?", DialogType.Warning);
+                                L.F("The mod '{0}' appears to be already installed as '{1}'.\n\nDo you want to replace it?", displayName, existingMod.FileName), DialogType.Warning);
                             
                             if (overwriteRes != DialogResult.Yes) continue;
                             
-                            if (!string.Equals(existingMod.FileName, newFileName, StringComparison.OrdinalIgnoreCase))
+                            if (!string.Equals(existingMod.FileName, newFileName, StringComparison.OrdinalIgnoreCase) || existingMod.IsDisabled)
                             {
-                                var oldFilePath = System.IO.Path.Combine(_serverDir, "mods", existingMod.FileName);
+                                var oldFilePath = !string.IsNullOrWhiteSpace(existingMod.Path)
+                                    ? existingMod.Path
+                                    : System.IO.Path.Combine(_serverDir, "mods", existingMod.FileName);
                                 if (File.Exists(oldFilePath)) File.Delete(oldFilePath);
                                 
                                 await _manifestService.UnregisterByFileNameAsync(_serverDir, existingMod.FileName);
@@ -1429,23 +1692,40 @@ namespace PocketMC.Desktop.Features.Settings
                         string targetFile = System.IO.Path.Combine(dir, System.IO.Path.GetFileName(f));
                         await FileUtils.CopyFileAsync(f, targetFile, true);
 
-                        await TryLinkModrinthByHashAsync(targetFile);
+                        if (modrinthMatch != null)
+                        {
+                            await RegisterLocalModrinthJarAsync(targetFile, modrinthMatch, modrinthProject, jarSha1);
+                            if (modrinthMatch.Dependencies.Count > 0)
+                            {
+                                queuedDependencyRoots.Add(modrinthMatch);
+                            }
+                        }
+                        else
+                        {
+                            await TryLinkModrinthByHashAsync(targetFile);
+                        }
                     }
 
                     progress.Report(new ProgressDialogUpdate
                     {
                         Percentage = 100.0,
-                        Message = "Finalizing mod import..."
+                        Message = L.T("Finalizing mod import...")
                     });
                 });
 
             LoadAddons(); 
             _onAddonChanged();
+            await InstallQueuedLocalModrinthDependenciesAsync(queuedDependencyRoots);
+            }
+            finally
+            {
+                _localImportGate.Release();
+            }
         }
 
         private async Task DeleteModAsync(string? path)
         {
-            if (path != null && await _dialogService.ShowDialogAsync("Confirm", $"Delete {System.IO.Path.GetFileName(path)}?", DialogType.Question) == DialogResult.Yes)
+            if (path != null && await _dialogService.ShowDialogAsync(L.T("Confirm"), L.F("Delete {0}?", System.IO.Path.GetFileName(path)), DialogType.Question) == DialogResult.Yes)
             {
                 try
                 {
@@ -1467,9 +1747,7 @@ namespace PocketMC.Desktop.Features.Settings
             // For BDS, we never show the web browser — use local import instead.
             if (IsBedrockDedicated)
             {
-                _dialogService.ShowMessage(
-                    "Local Import Required",
-                    "Bedrock add-ons cannot be browsed from a URL. Use the 'Import Local Add-on' button to install .mcpack or .mcaddon files.",
+                _dialogService.ShowMessage(L.T("Local Import Required"), L.T("Bedrock add-ons cannot be browsed from a URL. Use the 'Import Local Add-on' button to install .mcpack or .mcaddon files."),
                     DialogType.Information);
                 return;
             }
@@ -1569,7 +1847,7 @@ namespace PocketMC.Desktop.Features.Settings
                     LoaderType = loaderType,
                     Version = version,
                     SideSupport = ModSideSupport.Unknown,
-                    SideLabel = "Side unknown",
+                    SideLabel = L.T("Side unknown"),
                     Dependencies = Array.Empty<string>(),
 
                 };
@@ -1600,7 +1878,7 @@ namespace PocketMC.Desktop.Features.Settings
                     
                     if (!checkDialog.UpdatesFound && !checkDialog.IsCancelled)
                     {
-                        _dialogService.ShowMessage("Up to Date", $"{displayName} is already up to date.", DialogType.Information);
+                        _dialogService.ShowMessage("Up to Date", L.F("{0} is already up to date.", displayName), DialogType.Information);
                     }
                     
                     return; // User cancelled or closed the dialog without proceeding, or it was auto-closed due to being up-to-date
@@ -1628,8 +1906,8 @@ namespace PocketMC.Desktop.Features.Settings
                                 manifestEntry.ProjectId,
                                 displayName,
                                 setUpdateStatus);
-                            _dialogService.ShowMessage("Update Installed",
-                                $"'{displayName}' has been updated to {result.UpdateInfo.LatestVersionName ?? result.UpdateInfo.LatestVersionId ?? "the latest version"}.",
+                            _dialogService.ShowMessage(L.T("Update Installed"),
+                                L.F("'{0}' has been updated to {1}.", displayName, result.UpdateInfo.LatestVersionName ?? result.UpdateInfo.LatestVersionId ?? L.T("the latest version")),
                                 DialogType.Information);
                             LoadAddons();
                             _onAddonChanged();
@@ -1637,7 +1915,7 @@ namespace PocketMC.Desktop.Features.Settings
                         catch (Exception installEx)
                         {
                             _dialogService.ShowMessage("Update Failed",
-                                $"Could not install update for '{displayName}': {installEx.Message}",
+                                L.F("Could not install update for '{0}': {1}", displayName, installEx.Message),
                                 DialogType.Error);
                         }
                     }
@@ -1719,7 +1997,7 @@ namespace PocketMC.Desktop.Features.Settings
                 AddonUpdateStatus.UnsupportedProvider => result.Message ?? "Unsupported provider",
                 AddonUpdateStatus.ProviderError => result.Message ?? "Provider error",
                 AddonUpdateStatus.PossiblyIncompatible => result.Message ?? "Possibly incompatible",
-                AddonUpdateStatus.UpdateAvailable => result.Message ?? $"Update available for {displayName}",
+                AddonUpdateStatus.UpdateAvailable => result.Message ?? L.F("Update available for {0}", displayName),
                 AddonUpdateStatus.UpToDate => "Up to date",
                 AddonUpdateStatus.Checking => "Checking...",
                 _ => result.Message ?? "Update status unknown"
@@ -1740,7 +2018,7 @@ namespace PocketMC.Desktop.Features.Settings
                 LoaderType = plugin.LoaderTypeForUpdate,
                 Version = plugin.Version,
                 SideSupport = ModSideSupport.ServerOnly,
-                SideLabel = "Server-only",
+                SideLabel = L.T("Server-only"),
                 Dependencies = Array.Empty<string>(),
 
             };
@@ -1803,8 +2081,7 @@ namespace PocketMC.Desktop.Features.Settings
                 {
                     if (!suppressEmptyMessage)
                     {
-                        _dialogService.ShowMessage("No Tracked Addons",
-                            "No addons were installed from a marketplace. Update checking is only available for marketplace-installed items.",
+                        _dialogService.ShowMessage(L.T("No Tracked Addons"), L.T("No addons were installed from a marketplace. Update checking is only available for marketplace-installed items."),
                             DialogType.Information);
                     }
                     return;
@@ -1849,7 +2126,7 @@ namespace PocketMC.Desktop.Features.Settings
                 }
                 else if (!checkDialog.UpdatesFound && !checkDialog.IsCancelled)
                 {
-                    _dialogService.ShowMessage("Up to Date", "All checked addons are already up to date.", DialogType.Information);
+                    _dialogService.ShowMessage(L.T("Up to Date"), L.T("All checked addons are already up to date."), DialogType.Information);
                 }
             }
             catch (Exception ex)
@@ -1968,7 +2245,7 @@ namespace PocketMC.Desktop.Features.Settings
         public static string BuildUpdateConfirmationMessage(string displayName, string installedVersion, string latestVersion, List<string> warnings)
         {
             string warningText = FormatAddonUpdateWarningText(warnings);
-            return $"A new version of '{displayName}' is available.\n\n" +
+            return L.F("A new version of '{0}' is available.\n\n", displayName) +
                    $"Installed: {installedVersion}\n" +
                    $"Latest: {latestVersion}\n\n" +
                    "Do you want to update now?" + warningText;
@@ -1977,7 +2254,7 @@ namespace PocketMC.Desktop.Features.Settings
         public static string BuildReinstallConfirmationMessage(string displayName, string latestVersion, List<string> warnings)
         {
             string warningText = FormatAddonUpdateWarningText(warnings);
-            return $"'{displayName}' is already on the latest version ({latestVersion}).\n\n" +
+            return L.F("'{0}' is already on the latest version ({1}).\n\n", displayName, latestVersion) +
                    "Would you like to reinstall (re-download) the current version anyway?" + warningText;
         }
 
@@ -1988,7 +2265,7 @@ namespace PocketMC.Desktop.Features.Settings
 
             string warningText = FormatAddonUpdateWarningText(allWarnings);
 
-            return $"{updateCount} of {totalTrackedCount} addon(s) have updates:\n\n{nameList}\n\nDo you want to install all updates now?" + warningText;
+            return L.F("{0} of {1} addon(s) have updates:\n\n{2}\n\nDo you want to install all updates now?", updateCount, totalTrackedCount, nameList) + warningText;
         }
 
         public void ApplyFiltersAndSort()
@@ -2361,11 +2638,8 @@ namespace PocketMC.Desktop.Features.Settings
         {
             switch (parameter)
             {
-                case ModItemViewModel mod:
-                    await ToggleInventoryItemAsync(mod.Kind, mod.State, mod.RelativePath);
-                    break;
-                case PluginItemViewModel plugin:
-                    await ToggleInventoryItemAsync(plugin.Kind, plugin.State, plugin.RelativePath);
+                case IToggleableAddonItem item:
+                    await ToggleInventoryItemAsync(item, item.Kind, item.State, item.RelativePath);
                     break;
                 case string path:
                     await ToggleModActiveAsync(path);
@@ -2378,17 +2652,21 @@ namespace PocketMC.Desktop.Features.Settings
             if (string.IsNullOrEmpty(path)) return;
 
             string fullPath = Path.GetFullPath(path);
-            ModItemViewModel? mod = _allMods.FirstOrDefault(m => string.Equals(Path.GetFullPath(m.Path), fullPath, StringComparison.OrdinalIgnoreCase));
-            if (mod != null)
+            IToggleableAddonItem? item = _allMods
+                .Cast<IToggleableAddonItem>()
+                .Concat(_allPlugins)
+                .FirstOrDefault(m => string.Equals(Path.GetFullPath(m.Path), fullPath, StringComparison.OrdinalIgnoreCase));
+            if (item != null)
             {
-                await ToggleInventoryItemAsync(mod.Kind, mod.State, mod.RelativePath);
+                await ToggleInventoryItemAsync(item, item.Kind, item.State, item.RelativePath);
             }
         }
 
-        private async Task ToggleInventoryItemAsync(AddonKind kind, AddonState state, string relativePath)
+        private async Task ToggleInventoryItemAsync(IToggleableAddonItem? targetItem, AddonKind kind, AddonState state, string relativePath)
         {
             if (_isRunningCheck())
             {
+                DispatchToUI(() => targetItem?.NotifyToggleBinding());
                 _dialogService.ShowMessage("Server is Running", ServerRunningAddonMessage, DialogType.Warning);
                 return;
             }
@@ -2399,6 +2677,7 @@ namespace PocketMC.Desktop.Features.Settings
 
             if (!result.Success)
             {
+                DispatchToUI(() => targetItem?.NotifyToggleBinding());
                 string title = result.ErrorCode == AddonToggleErrorCodes.ServerRunning
                     ? "Server is Running"
                     : "Could Not Toggle Add-on";
@@ -2406,89 +2685,63 @@ namespace PocketMC.Desktop.Features.Settings
                 return;
             }
 
-            LoadAddons();
+            targetItem ??= _allMods
+                .Cast<IToggleableAddonItem>()
+                .Concat(_allPlugins)
+                .FirstOrDefault(i => i.Kind == kind && string.Equals(i.RelativePath, relativePath, StringComparison.OrdinalIgnoreCase));
+
+            if (targetItem != null && result.UpdatedItem != null)
+            {
+                AddonInventoryItem updated = result.UpdatedItem;
+                bool serverRunning = _isRunningCheck();
+                DispatchToUI(() =>
+                {
+                    targetItem.ApplyToggleState(updated.State, updated.RelativePath, updated.FullPath, serverRunning);
+                    CommandManager.InvalidateRequerySuggested();
+                });
+            }
+            else
+            {
+                LoadAddons();
+            }
+
             _onAddonChanged();
         }
     }
 
     // ── View models ───────────────────────────────────────────────────────
 
-    public class PluginItemViewModel : Core.Mvvm.ViewModelBase
+    internal interface IToggleableAddonItem
     {
-        private bool _isUpdating;
-
-        public string Name { get; set; } = "";
-        public string Path { get; set; } = "";
-        public string ApiVersion { get; set; } = "";
-        public double SizeKb { get; set; }
-        public bool IsMismatch { get; set; }
-        public DateTime LastModified { get; set; }
-
-        /// <summary>Reference to the manifest entry for provider/project lookups.</summary>
-        public AddonManifestEntry? ManifestEntry { get; set; }
-
-        public bool IsUpdating
-        {
-            get => _isUpdating;
-            set => SetProperty(ref _isUpdating, value);
-        }
-
-
-
-        /// <summary>True when this addon is tracked in the manifest (marketplace-installed).</summary>
-        public bool IsTracked => ManifestEntry != null;
-
-        // Extended fields for richer UI
-        public string FileName { get; set; } = "";
-        public string DisplayName { get; set; } = "";
-        public string RelativePath { get; set; } = "";
-        public string? Version { get; set; }
-        public string LoaderType { get; set; } = "Plugin";
-        public string SideLabel { get; set; } = "Server-only";
-        public ModSideSupport SideSupport { get; set; }
-        public bool ShowSideBadge => SideSupport == ModSideSupport.ClientOnly;
-        public string SourceLabel { get; set; } = "Manual";
-        public ImageSource? Icon { get; set; }
-        public bool IsDisabled { get; set; }
-        public AddonKind Kind { get; set; } = AddonKind.Plugin;
-        public AddonState State { get; set; } = AddonState.Enabled;
-        public bool IsIncompatible { get; set; }
-        public string? IncompatibleBadgeLabel { get; set; }
-        public string? IncompatibilityReason { get; set; }
-        public bool ShowIncompatibleBadge => IsIncompatible;
-        public string IncompatibleToolTip => !string.IsNullOrWhiteSpace(IncompatibleBadgeLabel) && !string.IsNullOrWhiteSpace(IncompatibilityReason)
-            ? $"{IncompatibleBadgeLabel}: {IncompatibilityReason}"
-            : (IncompatibilityReason ?? IncompatibleBadgeLabel ?? "Incompatible add-on");
-        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
-        public AddonUpdateStatus UpdateStatus
-        {
-            get => _updateStatus;
-            set => SetProperty(ref _updateStatus, value);
-        }
-        public AddonUpdateInfo? UpdateInfo { get; set; }
-        public bool CanEnable { get; set; }
-        public bool CanDisable { get; set; }
-        public bool RequiresServerStopped { get; set; } = true;
-        public bool HasVersion => !string.IsNullOrEmpty(Version);
-        public string LoaderTypeForUpdate => ApiVersion;
-        public string ToggleActionLabel => IsDisabled ? "Enable" : "Disable";
-        public string ToggleToolTip => CanEnable || CanDisable
-            ? $"{ToggleActionLabel} this plugin"
-            : "Stop the server before enabling or disabling mods/plugins.";
-        public bool IsEnabled => !IsDisabled;
-        public bool CanToggle => CanEnable || CanDisable;
+        AddonKind Kind { get; }
+        AddonState State { get; }
+        string RelativePath { get; }
+        string Path { get; }
+        void ApplyToggleState(AddonState newState, string newRelativePath, string newFullPath, bool serverRunning);
+        void NotifyToggleBinding();
     }
 
-    public class ModItemViewModel : Core.Mvvm.ViewModelBase
+    public abstract class ToggleableAddonItemViewModel : Core.Mvvm.ViewModelBase, IToggleableAddonItem
     {
         private bool _isUpdating;
+        private string _path = "";
+        private string _relativePath = "";
+        private bool _isDisabled;
+        private AddonState _state = AddonState.Enabled;
+        private bool _canEnable;
+        private bool _canDisable;
+        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
+
+        protected abstract string ToggleTargetNoun { get; }
 
         public string Name { get; set; } = "";
-        public string Path { get; set; } = "";
+        public string Path
+        {
+            get => _path;
+            set => SetProperty(ref _path, value);
+        }
         public double SizeKb { get; set; }
         public DateTime LastModified { get; set; }
-        /// <summary>"behavior" | "resource" for BDS; empty for Java mods.</summary>
-        public string AddonType { get; set; } = "";
 
         /// <summary>Reference to the manifest entry for provider/project lookups.</summary>
         public AddonManifestEntry? ManifestEntry { get; set; }
@@ -2499,52 +2752,132 @@ namespace PocketMC.Desktop.Features.Settings
             set => SetProperty(ref _isUpdating, value);
         }
 
-
-
         /// <summary>True when this addon is tracked in the manifest (marketplace-installed).</summary>
         public bool IsTracked => ManifestEntry != null;
 
-        // Extended fields for richer UI
         public string FileName { get; set; } = "";
         public string DisplayName { get; set; } = "";
-        public string RelativePath { get; set; } = "";
+        public string RelativePath
+        {
+            get => _relativePath;
+            set => SetProperty(ref _relativePath, value);
+        }
         public string? Version { get; set; }
         public string LoaderType { get; set; } = "Unknown";
-        public string SourceLabel { get; set; } = "Manual";
-        public ImageSource? Icon { get; set; }
-        public bool IsClientOnly { get; set; }
-        public bool IsMetadataUnknown { get; set; }
-        public bool IsDisabled { get; set; }
-        public AddonKind Kind { get; set; } = AddonKind.Mod;
-        public AddonState State { get; set; } = AddonState.Enabled;
-        public bool IsIncompatible { get; set; }
-        public string? IncompatibleBadgeLabel { get; set; }
-        public string? IncompatibilityReason { get; set; }
-        public bool ShowIncompatibleBadge => IsIncompatible;
-        public string IncompatibleToolTip => !string.IsNullOrWhiteSpace(IncompatibleBadgeLabel) && !string.IsNullOrWhiteSpace(IncompatibilityReason)
-            ? $"{IncompatibleBadgeLabel}: {IncompatibilityReason}"
-            : (IncompatibilityReason ?? IncompatibleBadgeLabel ?? "Incompatible add-on");
-        private AddonUpdateStatus _updateStatus = AddonUpdateStatus.Unknown;
-        public AddonUpdateStatus UpdateStatus
-        {
-            get => _updateStatus;
-            set => SetProperty(ref _updateStatus, value);
-        }
-        public AddonUpdateInfo? UpdateInfo { get; set; }
-        public bool CanEnable { get; set; }
-        public bool CanDisable { get; set; }
-        public bool RequiresServerStopped { get; set; } = true;
-        public bool HasVersion => !string.IsNullOrEmpty(Version);
-        public string ToggleActionLabel => IsDisabled ? "Enable" : "Disable";
-        public string ToggleToolTip => CanEnable || CanDisable
-            ? $"{ToggleActionLabel} this mod"
-            : "Stop the server before enabling or disabling mods/plugins.";
-        public bool IsEnabled => !IsDisabled;
-        public bool CanToggle => CanEnable || CanDisable;
-
         public string SideLabel { get; set; } = "Unknown";
         public ModSideSupport SideSupport { get; set; }
         public bool ShowSideBadge => SideSupport == ModSideSupport.ClientOnly;
+        public string SourceLabel { get; set; } = "Manual";
+        public ImageSource? Icon { get; set; }
+        public bool IsDisabled
+        {
+            get => _isDisabled;
+            set
+            {
+                if (SetProperty(ref _isDisabled, value))
+                {
+                    OnPropertyChanged(nameof(IsEnabled));
+                    OnPropertyChanged(nameof(ToggleActionLabel));
+                    OnPropertyChanged(nameof(ToggleToolTip));
+                }
+            }
+        }
+        public AddonKind Kind { get; set; }
+        public AddonState State
+        {
+            get => _state;
+            set => SetProperty(ref _state, value);
+        }
+        public bool IsIncompatible { get; set; }
+        public string? IncompatibleBadgeLabel { get; set; }
+        public string? IncompatibilityReason { get; set; }
+        public bool ShowIncompatibleBadge => IsIncompatible;
+        public string IncompatibleToolTip => !string.IsNullOrWhiteSpace(IncompatibleBadgeLabel) && !string.IsNullOrWhiteSpace(IncompatibilityReason)
+            ? $"{IncompatibleBadgeLabel}: {IncompatibilityReason}"
+            : (IncompatibilityReason ?? IncompatibleBadgeLabel ?? "Incompatible add-on");
+        public AddonUpdateStatus UpdateStatus
+        {
+            get => _updateStatus;
+            set => SetProperty(ref _updateStatus, value);
+        }
+        public AddonUpdateInfo? UpdateInfo { get; set; }
+        public bool CanEnable
+        {
+            get => _canEnable;
+            set
+            {
+                if (SetProperty(ref _canEnable, value))
+                {
+                    OnPropertyChanged(nameof(CanToggle));
+                    OnPropertyChanged(nameof(ToggleToolTip));
+                }
+            }
+        }
+        public bool CanDisable
+        {
+            get => _canDisable;
+            set
+            {
+                if (SetProperty(ref _canDisable, value))
+                {
+                    OnPropertyChanged(nameof(CanToggle));
+                    OnPropertyChanged(nameof(ToggleToolTip));
+                }
+            }
+        }
+        public bool RequiresServerStopped { get; set; } = true;
+        public bool HasVersion => !string.IsNullOrEmpty(Version);
+        public string ToggleActionLabel => IsDisabled ? "Enable" : "Disable";
+        public string ToggleToolTip => CanEnable || CanDisable
+            ? L.F("{0} this {1}", ToggleActionLabel, ToggleTargetNoun)
+            : "Stop the server before enabling or disabling mods/plugins.";
+        public bool IsEnabled => !IsDisabled;
+        public bool CanToggle => CanEnable || CanDisable;
+
+        void IToggleableAddonItem.ApplyToggleState(AddonState newState, string newRelativePath, string newFullPath, bool serverRunning)
+        {
+            RelativePath = newRelativePath;
+            Path = newFullPath;
+            State = newState;
+            IsDisabled = newState == AddonState.Disabled;
+            CanEnable = IsDisabled && !serverRunning;
+            CanDisable = !IsDisabled && !serverRunning;
+        }
+
+        void IToggleableAddonItem.NotifyToggleBinding()
+        {
+            OnPropertyChanged(nameof(IsEnabled));
+            OnPropertyChanged(nameof(IsDisabled));
+        }
+    }
+
+    public class PluginItemViewModel : ToggleableAddonItemViewModel
+    {
+        public PluginItemViewModel()
+        {
+            Kind = AddonKind.Plugin;
+            LoaderType = "Plugin";
+            SideLabel = L.T("Server-only");
+        }
+
+        protected override string ToggleTargetNoun => "plugin";
+        public string ApiVersion { get; set; } = "";
+        public bool IsMismatch { get; set; }
+        public string LoaderTypeForUpdate => ApiVersion;
+    }
+
+    public class ModItemViewModel : ToggleableAddonItemViewModel
+    {
+        public ModItemViewModel()
+        {
+            Kind = AddonKind.Mod;
+        }
+
+        protected override string ToggleTargetNoun => "mod";
+        /// <summary>"behavior" | "resource" for BDS; empty for Java mods.</summary>
+        public string AddonType { get; set; } = "";
+        public bool IsClientOnly { get; set; }
+        public bool IsMetadataUnknown { get; set; }
 
         public Brush SideBadgeBackground
         {
@@ -2627,6 +2960,11 @@ namespace PocketMC.Desktop.Features.Settings
                     OnPropertyChanged(nameof(IsLoadOrderVisible));
                 }
             }
+        }
+
+        internal void NotifyToggleBinding()
+        {
+            OnPropertyChanged(nameof(IsEnabled));
         }
 
         private int _loadOrder = -1;

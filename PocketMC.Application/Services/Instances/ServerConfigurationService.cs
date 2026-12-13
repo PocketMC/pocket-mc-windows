@@ -89,6 +89,8 @@ public sealed class ServerConfigurationService
             ScheduledRebootIntervalHours = metadata.ScheduledRebootIntervalHours > 0 ? metadata.ScheduledRebootIntervalHours : 24,
             ScheduledRebootWarning = metadata.ScheduledRebootWarning,
             ScheduledRebootWarningSeconds = metadata.ScheduledRebootWarningSeconds > 0 ? metadata.ScheduledRebootWarningSeconds : 60,
+            EnableAutomatedBackupRetention = metadata.EnableAutomatedBackupRetention,
+            ExcludeManualBackupsFromKeepLimit = metadata.ExcludeManualBackupsFromKeepLimit,
             BackupIntervalHours = metadata.BackupIntervalHours,
             MaxBackupsToKeep = metadata.MaxBackupsToKeep,
             Motd = TryGetDisplayName(props, profile, out var motd) ? motd : "A Minecraft Server",
@@ -99,14 +101,14 @@ public sealed class ServerConfigurationService
             ServerPortV6 = props.TryGetValue("server-portv6", out var portV6) ? portV6 : defaultPortV6,
             ServerIp = props.TryGetValue("server-ip", out var ip) ? ip : "",
             LevelType = props.TryGetValue("level-type", out var levelType) ? levelType : profile.DefaultLevelType,
-            OnlineMode = TryGetBool(props, "online-mode"),
-            Pvp = props.TryGetValue("pvp", out var pvp) ? pvp == "true" : true,
+            OnlineMode = props.ContainsKey("online-mode") ? TryGetBool(props, "online-mode") : true,
+            Pvp = props.ContainsKey("pvp") ? TryGetBool(props, "pvp") : true,
             WhiteList = TryGetBool(props, "white-list") || TryGetBool(props, "allow-list"),
             Gamemode = props.TryGetValue("gamemode", out var gamemode) ? gamemode : "survival",
             Difficulty = props.TryGetValue("difficulty", out var difficulty) ? difficulty : "easy",
             AllowCommandBlock = TryGetBool(props, "enable-command-block"),
             AllowFlight = TryGetBool(props, "allow-flight"),
-            AllowNether = props.TryGetValue("allow-nether", out var allowNether) ? allowNether == "true" : true,
+            AllowNether = props.ContainsKey("allow-nether") ? TryGetBool(props, "allow-nether") : true,
             AllowCheats = TryGetBool(props, "allow-cheats"),
             TexturepackRequired = TryGetBool(props, "texturepack-required"),
             ForceGamemode = TryGetBool(props, "force-gamemode"),
@@ -129,29 +131,17 @@ public sealed class ServerConfigurationService
         return configuration;
     }
 
+    public void SaveMetadataOnly(InstanceMetadata metadata, string serverDir, ServerConfiguration configuration)
+    {
+        ApplyConfigurationToMetadata(metadata, configuration);
+        _instanceManager.SaveMetadata(metadata, serverDir);
+    }
+
     public void Save(InstanceMetadata metadata, string serverDir, ServerConfiguration configuration)
     {
         var profile = ServerSettingsProfile.FromMetadata(metadata, _geyserDetector.IsGeyserInstalled(serverDir));
 
-        metadata.MinRamMb = configuration.MinRamMb;
-        metadata.MaxRamMb = configuration.MaxRamMb;
-        metadata.EnableAutoRestart = configuration.EnableAutoRestart;
-        metadata.MaxAutoRestarts = configuration.MaxAutoRestarts;
-        metadata.AutoRestartDelaySeconds = configuration.AutoRestartDelaySeconds;
-        metadata.EnableScheduledReboot = configuration.EnableScheduledReboot;
-        metadata.ScheduledRebootMode = configuration.ScheduledRebootMode;
-        metadata.ScheduledRebootTime = configuration.ScheduledRebootTime;
-        metadata.ScheduledRebootIntervalHours = configuration.ScheduledRebootIntervalHours;
-        metadata.ScheduledRebootWarning = configuration.ScheduledRebootWarning;
-        metadata.ScheduledRebootWarningSeconds = configuration.ScheduledRebootWarningSeconds;
-        metadata.BackupIntervalHours = configuration.BackupIntervalHours;
-        metadata.MaxBackupsToKeep = configuration.MaxBackupsToKeep;
-        metadata.CustomJavaPath = string.IsNullOrWhiteSpace(configuration.CustomJavaPath) ? null : configuration.CustomJavaPath;
-        metadata.AdvancedJvmArgs = string.IsNullOrWhiteSpace(configuration.AdvancedJvmArgs) ? null : configuration.AdvancedJvmArgs.Trim();
-        metadata.Motd = configuration.Motd;
-        if (int.TryParse(configuration.MaxPlayers, out int mp)) metadata.MaxPlayers = mp;
-        if (int.TryParse(configuration.ServerPort, out int sp)) metadata.ServerPort = sp;
-
+        ApplyConfigurationToMetadata(metadata, configuration);
         _instanceManager.SaveMetadata(metadata, serverDir);
 
         var propsFile = GetPropertiesPath(serverDir);
@@ -186,16 +176,16 @@ public sealed class ServerConfigurationService
 
         props["online-mode"] = configuration.OnlineMode ? "true" : "false";
         props["pvp"] = configuration.Pvp ? "true" : "false";
-        // Bedrock/PocketMine use "allow-list", Java uses "white-list"
-        if (profile.IsJava)
-        {
-            props["white-list"] = configuration.WhiteList ? "true" : "false";
-            props.Remove("allow-list");
-        }
-        else
+        // Bedrock Dedicated Server uses "allow-list"; Java and PocketMine-MP use "white-list".
+        if (profile.IsBedrockDedicated)
         {
             props["allow-list"] = configuration.WhiteList ? "true" : "false";
             props.Remove("white-list");
+        }
+        else
+        {
+            props["white-list"] = configuration.WhiteList ? "true" : "false";
+            props.Remove("allow-list");
         }
         props["gamemode"] = configuration.Gamemode;
         props["difficulty"] = configuration.Difficulty;
@@ -214,6 +204,14 @@ public sealed class ServerConfigurationService
             if (!string.IsNullOrWhiteSpace(configuration.SimulationDistance))
                 props["simulation-distance"] = configuration.SimulationDistance;
             RemoveBedrockProperties(props);
+        }
+        else if (profile.IsPocketMine)
+        {
+            RemoveJavaOnlyProperties(props);
+            RemoveBedrockProperties(props);
+            props["spawn-protection"] = configuration.SpawnProtection;
+            props["allow-flight"] = configuration.AllowFlight ? "true" : "false";
+            props.Remove("simulation-distance");
         }
         else
         {
@@ -298,6 +296,55 @@ public sealed class ServerConfigurationService
 
     public static bool IsCoreProperty(string key) => CorePropertyKeys.Contains(key);
 
+    /// <summary>
+    /// Validates the user-editable numeric settings before they are persisted to
+    /// server.properties / metadata. Returns a human-readable message when a value is
+    /// out of range so callers can block the save and show it in a dialog.
+    /// </summary>
+    public static bool TryValidateConfiguration(ServerConfiguration configuration, out string? error)
+    {
+        error = null;
+        if (configuration == null)
+        {
+            error = "Configuration is empty.";
+            return false;
+        }
+
+        if (!TryParseValidPort(configuration.ServerPort, out int port))
+        {
+            error = "The server port must be a number between 1 and 65535.";
+            return false;
+        }
+
+        if (port < 1 || port > 65535)
+        {
+            error = "The server port must be between 1 and 65535.";
+            return false;
+        }
+
+        if (!int.TryParse(configuration.ServerPortV6, out int portV6) ||
+            portV6 < 1 || portV6 > 65535)
+        {
+            error = "The IPv6 server port must be a number between 1 and 65535.";
+            return false;
+        }
+
+        if (!int.TryParse(configuration.MaxPlayers, out int maxPlayers) ||
+            maxPlayers < 1 || maxPlayers > 32767)
+        {
+            error = "Max players must be a whole number between 1 and 32767.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool TryParseValidPort(string? raw, out int port)
+    {
+        port = 0;
+        return int.TryParse(raw, out port) && port is >= 1 and <= 65535;
+    }
+
     private static string GetPropertiesPath(string serverDir) =>
         Path.Combine(serverDir, ServerPropertiesFileName);
 
@@ -345,6 +392,30 @@ public sealed class ServerConfigurationService
         props.Remove("default-player-permission-level");
         props.Remove("tick-distance");
         props.Remove("emit-server-telemetry");
+    }
+
+    private static void ApplyConfigurationToMetadata(InstanceMetadata metadata, ServerConfiguration configuration)
+    {
+        metadata.MinRamMb = configuration.MinRamMb;
+        metadata.MaxRamMb = configuration.MaxRamMb;
+        metadata.EnableAutoRestart = configuration.EnableAutoRestart;
+        metadata.MaxAutoRestarts = configuration.MaxAutoRestarts;
+        metadata.AutoRestartDelaySeconds = configuration.AutoRestartDelaySeconds;
+        metadata.EnableScheduledReboot = configuration.EnableScheduledReboot;
+        metadata.ScheduledRebootMode = configuration.ScheduledRebootMode;
+        metadata.ScheduledRebootTime = configuration.ScheduledRebootTime;
+        metadata.ScheduledRebootIntervalHours = configuration.ScheduledRebootIntervalHours;
+        metadata.ScheduledRebootWarning = configuration.ScheduledRebootWarning;
+        metadata.ScheduledRebootWarningSeconds = configuration.ScheduledRebootWarningSeconds;
+        metadata.EnableAutomatedBackupRetention = configuration.EnableAutomatedBackupRetention;
+        metadata.ExcludeManualBackupsFromKeepLimit = configuration.ExcludeManualBackupsFromKeepLimit;
+        metadata.BackupIntervalHours = configuration.BackupIntervalHours;
+        metadata.MaxBackupsToKeep = configuration.MaxBackupsToKeep;
+        metadata.CustomJavaPath = string.IsNullOrWhiteSpace(configuration.CustomJavaPath) ? null : configuration.CustomJavaPath;
+        metadata.AdvancedJvmArgs = string.IsNullOrWhiteSpace(configuration.AdvancedJvmArgs) ? null : configuration.AdvancedJvmArgs.Trim();
+        metadata.Motd = configuration.Motd;
+        if (int.TryParse(configuration.MaxPlayers, out int mp)) metadata.MaxPlayers = mp;
+        if (int.TryParse(configuration.ServerPort, out int sp)) metadata.ServerPort = sp;
     }
 }
 

@@ -9,6 +9,25 @@ public sealed class ServerPropertiesParserTests : IDisposable
     private readonly string _tempDirectory = Path.Combine(Path.GetTempPath(), "PocketMC.Tests", Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public void Read_WhenUnicodeEscapeIsMalformed_KeepsRawTextInsteadOfThrowing()
+    {
+        Directory.CreateDirectory(_tempDirectory);
+        string filePath = Path.Combine(_tempDirectory, "server.properties");
+        File.WriteAllText(filePath,
+            "motd=Hello\n" +
+            "level-seed=\\uxyz\n" +
+            "pvp=true\n",
+            new UTF8Encoding(false));
+
+        var properties = ServerPropertiesParser.Read(filePath);
+
+        // A malformed \u escape in one value must not take down the whole file.
+        Assert.Equal("Hello", properties["motd"]);
+        Assert.Equal("true", properties["pvp"]);
+        Assert.Equal("\\uxyz", properties["level-seed"]);
+    }
+
+    [Fact]
     public void Read_PreservesLiteralHashInsidePropertyValues()
     {
         Directory.CreateDirectory(_tempDirectory);

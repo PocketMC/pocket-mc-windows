@@ -17,6 +17,7 @@ using PocketMC.Infrastructure.Backups;
 using PocketMC.Infrastructure.Tunnel;
 using PocketMC.Desktop.Features.Tunnel;
 using System.Threading.Tasks;
+using PocketMC.Desktop.Localization;
 
 namespace PocketMC.Desktop.Features.Dashboard
 {
@@ -39,6 +40,16 @@ namespace PocketMC.Desktop.Features.Dashboard
         private bool _isActive;
 
         public bool IsLoading => _listVm.IsLoading;
+        public bool ShowAllInstances
+        {
+            get => _listVm.ShowAllInstances;
+            set => _listVm.ShowAllInstances = value;
+        }
+        public System.Windows.Visibility ShowAllFilterVisibility => _listVm.ShowAllFilterVisibility;
+        public string ShowAllLabel => _listVm.ShowAllLabel;
+        public bool HasNoInstances => _listVm.HasNoInstances;
+        public bool HasOnlyHiddenInstances => _listVm.HasOnlyHiddenInstances;
+        public string AllHiddenDescriptionText => _listVm.AllHiddenDescriptionText;
         public ObservableCollection<InstanceCardViewModel> Instances => _listVm.Instances;
         public ICommand NewInstanceCommand { get; }
         public ICommand RefreshInstancesCommand { get; }
@@ -53,6 +64,8 @@ namespace PocketMC.Desktop.Features.Dashboard
         public ICommand OpenConsoleCommand { get; }
         public ICommand OpenPlayersCommand { get; }
         public ICommand TogglePinCommand { get; }
+        public ICommand ToggleHiddenCommand { get; }
+        public ICommand ShowAllServersCommand { get; }
         public DashboardViewModel(
             DashboardInstanceListViewModel listVm,
             DashboardMetricsViewModel metricsVm,
@@ -70,9 +83,16 @@ namespace PocketMC.Desktop.Features.Dashboard
             _listVm = listVm;
             _listVm.PropertyChanged += (s, e) =>
             {
-                if (e.PropertyName == nameof(DashboardInstanceListViewModel.IsLoading))
+                if (e.PropertyName is
+                    nameof(DashboardInstanceListViewModel.IsLoading) or
+                    nameof(DashboardInstanceListViewModel.ShowAllInstances) or
+                    nameof(DashboardInstanceListViewModel.ShowAllFilterVisibility) or
+                    nameof(DashboardInstanceListViewModel.ShowAllLabel) or
+                    nameof(DashboardInstanceListViewModel.HasNoInstances) or
+                    nameof(DashboardInstanceListViewModel.HasOnlyHiddenInstances) or
+                    nameof(DashboardInstanceListViewModel.AllHiddenDescriptionText))
                 {
-                    OnPropertyChanged(nameof(IsLoading));
+                    OnPropertyChanged(e.PropertyName);
                 }
             };
             _metricsVm = metricsVm;
@@ -100,6 +120,15 @@ namespace PocketMC.Desktop.Features.Dashboard
             OpenConsoleCommand = new RelayCommand(p => { if (p is InstanceCardViewModel vm) _actionsVm.OpenConsole(vm); });
             OpenPlayersCommand = new RelayCommand(p => { if (p is InstanceCardViewModel vm) _actionsVm.OpenPlayers(vm); });
             TogglePinCommand = new RelayCommand(p => { if (p is InstanceCardViewModel vm) _actionsVm.TogglePin(vm); });
+            ToggleHiddenCommand = new RelayCommand(p =>
+            {
+                if (p is InstanceCardViewModel vm)
+                {
+                    _actionsVm.ToggleHidden(vm);
+                    _listVm.ApplyFilter();
+                }
+            });
+            ShowAllServersCommand = new RelayCommand(_ => ShowAllInstances = true);
         }
 
         public void Activate()
@@ -136,11 +165,11 @@ namespace PocketMC.Desktop.Features.Dashboard
             _isActive = false;
         }
 
-        private void OnInstancesChanged(object? sender, EventArgs e) => _dispatcher.Invoke(_listVm.LoadInstances);
+        private void OnInstancesChanged(object? sender, EventArgs e) => _dispatcher.InvokeAsync(_listVm.LoadInstances);
 
         private void OnInstanceStateChanged(Guid instanceId, ServerState state)
         {
-            _dispatcher.Invoke(() =>
+            _dispatcher.InvokeAsync(() =>
             {
                 var vm = _listVm.GetById(instanceId);
                 if (vm == null) return;
@@ -155,7 +184,7 @@ namespace PocketMC.Desktop.Features.Dashboard
 
         private void ResolveTunnelsForRunningInstances()
         {
-            foreach (var vm in Instances.Where(instance => instance.IsRunning))
+            foreach (var vm in _listVm.AllInstances.Where(instance => instance.IsRunning))
             {
                 _ = _tunnelOrchestrator.EnsureTunnelFlowAsync(vm);
             }
@@ -182,7 +211,7 @@ namespace PocketMC.Desktop.Features.Dashboard
 
         private void OnRestartCountdownTick(Guid instanceId, int secondsRemaining)
         {
-            _dispatcher.Invoke(() =>
+            _dispatcher.InvokeAsync(() =>
             {
                 var vm = _listVm.GetById(instanceId);
                 if (vm == null) return;
@@ -194,12 +223,12 @@ namespace PocketMC.Desktop.Features.Dashboard
         private void NavigateToNewInstance()
         {
             var page = ActivatorUtilities.CreateInstance<NewInstancePage>(_serviceProvider);
-            _navigationService.NavigateToDetailPage(page, "New Instance", DetailRouteKind.NewInstance, DetailBackNavigation.Dashboard, true);
+            _navigationService.NavigateToDetailPage(page, L.T("New Instance"), DetailRouteKind.NewInstance, DetailBackNavigation.Dashboard, true);
         }
 
         private void UpdateAllLiveMetrics()
         {
-            foreach (var vm in Instances) _metricsVm.ApplyLiveMetrics(vm);
+            foreach (var vm in _listVm.AllInstances) _metricsVm.ApplyLiveMetrics(vm);
         }
 
         private async Task ResolveAllTunnelsInBackgroundAsync()
@@ -209,28 +238,41 @@ namespace PocketMC.Desktop.Features.Dashboard
                 var result = await _playitApiClient.GetTunnelsAsync();
                 if (!result.Success || result.Tunnels.Count == 0) return;
 
-                foreach (var vm in Instances)
+                foreach (var vm in _listVm.AllInstances)
                 {
                     bool isBedrock = vm.IsBedrockServer;
                     int mainPort = vm.Metadata.ServerPort ?? (isBedrock ? 19132 : 25565);
 
-                    // 1. Match Main Port
-                    var mainTunnel = result.Tunnels.FirstOrDefault(t =>
-                        t.Port == mainPort &&
-                        t.TunnelType == (isBedrock ? "minecraft-bedrock" : "minecraft-java"));
-
-                    if (mainTunnel != null && !string.IsNullOrEmpty(mainTunnel.PublicAddress))
+                    // 1. Match Main Port (honoring per-instance custom public address)
+                    if (!vm.Metadata.AutoCreatePlayitTunnel && !string.IsNullOrWhiteSpace(vm.Metadata.CustomTunnelAddress))
                     {
-                        _applicationState.SetTunnelAddress(vm.Id, mainTunnel.PublicAddress);
-                        if (mainTunnel.NumericAddress != null)
+                        string customAddress = vm.Metadata.CustomTunnelAddress.Trim();
+                        _applicationState.SetTunnelAddress(vm.Id, customAddress);
+                        _ = _dispatcher.InvokeAsync(() =>
                         {
-                            _applicationState.SetNumericTunnelAddress(vm.Id, mainTunnel.NumericAddress);
-                        }
-                        _dispatcher.Invoke(() =>
-                        {
-                            vm.TunnelAddress = mainTunnel.PublicAddress;
-                            vm.NumericTunnelAddress = mainTunnel.NumericAddress;
+                            vm.TunnelAddress = customAddress;
+                            vm.NumericTunnelAddress = null;
                         });
+                    }
+                    else
+                    {
+                        var mainTunnel = result.Tunnels.FirstOrDefault(t =>
+                            t.Port == mainPort &&
+                            t.TunnelType == (isBedrock ? "minecraft-bedrock" : "minecraft-java"));
+
+                        if (mainTunnel != null && !string.IsNullOrEmpty(mainTunnel.PublicAddress))
+                        {
+                            _applicationState.SetTunnelAddress(vm.Id, mainTunnel.PublicAddress);
+                            if (mainTunnel.NumericAddress != null)
+                            {
+                                _applicationState.SetNumericTunnelAddress(vm.Id, mainTunnel.NumericAddress);
+                            }
+                            _ = _dispatcher.InvokeAsync(() =>
+                            {
+                                vm.TunnelAddress = mainTunnel.PublicAddress;
+                                vm.NumericTunnelAddress = mainTunnel.NumericAddress;
+                            });
+                        }
                     }
 
                     // 2. Match Geyser/Bedrock Port (for Java servers)
@@ -248,7 +290,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                             {
                                 _applicationState.SetBedrockNumericTunnelAddress(vm.Id, geyserTunnel.NumericAddress);
                             }
-                            _dispatcher.Invoke(() =>
+                            _ = _dispatcher.InvokeAsync(() =>
                             {
                                 vm.BedrockTunnelAddress = geyserTunnel.PublicAddress;
                                 vm.BedrockNumericTunnelAddress = geyserTunnel.NumericAddress;
@@ -271,7 +313,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                             {
                                 _applicationState.SetVoiceChatNumericTunnelAddress(vm.Id, voiceTunnel.NumericAddress);
                             }
-                            _dispatcher.Invoke(() =>
+                            _ = _dispatcher.InvokeAsync(() =>
                             {
                                 vm.VoiceChatTunnelAddress = voiceTunnel.PublicAddress;
                                 vm.VoiceChatNumericTunnelAddress = voiceTunnel.NumericAddress;
@@ -282,7 +324,7 @@ namespace PocketMC.Desktop.Features.Dashboard
             }
             catch (Exception ex)
             {
-                System.Diagnostics.Debug.WriteLine($"Failed to pre-resolve offline tunnels on dashboard load: {ex.Message}");
+                System.Diagnostics.Debug.WriteLine(L.F("Failed to pre-resolve offline tunnels on dashboard load: {0}", ex.Message));
             }
         }
     }

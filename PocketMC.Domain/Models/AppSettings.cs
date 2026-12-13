@@ -16,7 +16,7 @@ namespace PocketMC.Domain.Models
 
     public class AppSettings
     {
-        public int SchemaVersion { get; set; } = 2;
+        public int SchemaVersion { get; set; } = 3;
         public string? AppRootPath { get; set; }
         public string? PlayitConfigDirectory { get; set; }
         public string? PlayitVersion { get; set; }
@@ -27,6 +27,15 @@ namespace PocketMC.Domain.Models
         public bool MinimizeToTrayOnClose { get; set; }
         public bool KeepComputerAwakeWhileServersRunning { get; set; } = true;
         public string WindowBackdrop { get; set; } = "FakeMica";
+        /// <summary>"system", "en", "zh-CN" or any installed language tag.</summary>
+        public string Language { get; set; } = "system";
+        // Download acceleration through mirror tunnels
+        public bool UseDownloadMirrors { get; set; } = false;
+        public string? CustomDownloadMirror { get; set; }
+        /// <summary>Parallel HTTP range segments per file; 1 disables segmented download.</summary>
+        public int DownloadThreads { get; set; } = 8;
+        /// <summary>Files downloaded concurrently when a batch is requested.</summary>
+        public int DownloadConcurrency { get; set; } = 3;
         public string AccentColorMode { get; set; } = "Custom";
         public string? CustomAccentColor { get; set; } = "#008B00";
         public bool HasMigratedToGreenWallpaperBlurTheme { get; set; }
@@ -34,6 +43,8 @@ namespace PocketMC.Domain.Models
         public string? CustomBackgroundImagePath { get; set; }
         public double WallpaperBlurRadius { get; set; } = 80.0;
         public double WallpaperTintOpacity { get; set; } = 0.72;
+        /// <summary>User-configured UI scaling percentage (75–200). Applied on top of system DPI isolation.</summary>
+        public int UiScaling { get; set; } = 100;
         public string? CurseForgeApiKey { get; set; }
 
         // Optional ongoing telemetry. The one-time installation/country report is required.
@@ -104,6 +115,7 @@ namespace PocketMC.Domain.Models
         public string? DiscordApiKey { get; set; }
         public bool EnableDiscordNotifications { get; set; } = true;
         public bool EnableServerOnlineNotifications { get; set; } = true;
+        public bool EnableServerRebootNotifications { get; set; } = true;
         public bool EnableAgentConnectNotifications { get; set; } = true;
         public bool EnableRemoteControlNotifications { get; set; } = true;
         public bool EnableAiSummaryNotifications { get; set; } = true;

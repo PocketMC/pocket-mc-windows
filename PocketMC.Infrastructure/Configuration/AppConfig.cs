@@ -24,6 +24,93 @@ namespace PocketMC.Infrastructure.Configuration
         /// </summary>
         public const string RemoteConfigUrl = "https://api.github.com/repos/PocketMC/pocket-mc-windows/contents/pocketmc.yml?ref=master";
 
+        /// <summary>Hard cap for a remote/cached pocketmc.yml document; anything larger is rejected.</summary>
+        public const int MaxRemoteConfigYamlLength = 64 * 1024;
+
+        /// <summary>
+        /// Structural + scheme guard for remote (and locally cached) pocketmc.yml documents.
+        /// A valid document is a full YAML config carrying the application identity block
+        /// (app_name + version as line-anchored keys) and no plaintext-http URLs. Fragments,
+        /// junk, or malformed bodies are rejected so they can never clobber the embedded
+        /// baseline or the local cache.
+        /// </summary>
+        public static bool TryValidateRemoteConfigYaml(string? yaml, out string? rejectionReason)
+        {
+            rejectionReason = null;
+
+            if (string.IsNullOrWhiteSpace(yaml))
+            {
+                rejectionReason = "Document is empty.";
+                return false;
+            }
+
+            if (yaml.Length > MaxRemoteConfigYamlLength)
+            {
+                rejectionReason = $"Document exceeds the {MaxRemoteConfigYamlLength}-byte limit.";
+                return false;
+            }
+
+            // Line-anchored identity block: the substrings must begin a real key line and carry
+            // a value, not merely appear inside a comment or another string.
+            if (!Regex.IsMatch(yaml, @"(?m)^\s*app_name\s*:\s*[""']?[^""'\r\n]", RegexOptions.None) ||
+                !Regex.IsMatch(yaml, @"(?m)^\s*version\s*:\s*[""']?[0-9]+\.[0-9]+", RegexOptions.None))
+            {
+                rejectionReason = "Document is missing the application identity block (app_name/version).";
+                return false;
+            }
+
+            // Differential-proof scheme check: ParseYamlContent accepts unquoted URL scalars in
+            // addition to quoted/list forms, so any plaintext-http URL anywhere in the document
+            // is rejected — the validator and the consumer cannot diverge on this.
+            if (Regex.IsMatch(yaml, "http://", RegexOptions.IgnoreCase))
+            {
+                rejectionReason = "Non-https URL detected: plaintext http:// URLs are not allowed.";
+                return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// A provider/endpoint URL parsed from pocketmc.yml is only accepted when it is a
+        /// well-formed https URL with a real host and no embedded userinfo. Defense in depth
+        /// for the download-redirect fields: a tampered-but-valid document that passes the
+        /// doc-level "no http://" check could still smuggle in <c>https://user@evil.com/</c>
+        /// (userinfo) or a host-less <c>https://</c>; those would otherwise redirect
+        /// downloads/API calls.
+        /// </summary>
+        public static bool IsTrustedConfigUrl(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            // Download-mirror tunnel entries are templates like "https://ghfast.top/{url}".
+            // Substitute the placeholder with a literal path so the host is what we validate,
+            // matching how DownloadMirrorService treats these templates.
+            string candidate = value.Trim().Replace("{url}", "path", StringComparison.OrdinalIgnoreCase);
+
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out Uri? uri))
+            {
+                return false;
+            }
+
+            return uri.Scheme == Uri.UriSchemeHttps &&
+                   !string.IsNullOrWhiteSpace(uri.Host) &&
+                   string.IsNullOrEmpty(uri.UserInfo);
+        }
+
+        /// <summary>
+        /// Returns the parsed URL value when it is trusted, else null so callers retain the
+        /// built-in default. Used to gate provider/endpoint/binary-URL fields.
+        /// </summary>
+        private static string? TrustedUrl(string? raw)
+        {
+            string? value = raw?.Trim();
+            return IsTrustedConfigUrl(value) ? value : null;
+        }
+
         private static readonly object _configLock = new();
 
         public static IReadOnlyList<string> AuthProxies { get; private set; } = new List<string>
@@ -38,6 +125,31 @@ namespace PocketMC.Infrastructure.Configuration
         };
         
         public static IReadOnlyList<string> DiscordApiUrls { get; private set; } = new List<string>();
+
+        /// <summary>
+        /// Ordered mirror tunnel templates for blocked or slow download hosts.
+        /// A template must contain "{url}", e.g. "https://ghfast.top/{url}".
+        /// </summary>
+        public static IReadOnlyList<string> DownloadMirrorTunnels { get; private set; } = new List<string>
+        {
+            "https://ghfast.top/{url}",
+            "https://gh-proxy.com/{url}",
+            "https://ghproxy.net/{url}",
+            "https://hub.gitmirror.com/{url}",
+            "https://gh.llkk.cc/{url}",
+            "https://mirror.ghproxy.com/{url}",
+            "https://github.moeyy.xyz/{url}",
+            "https://cf.ghproxy.cc/{url}"
+        };
+
+        /// <summary>
+        /// Maven repositories that mirror Mojang libraries plus Forge/NeoForge artifacts,
+        /// laid out as "{mirror}/&lt;group path&gt;". Used to rewrite installer downloads.
+        /// </summary>
+        public static IReadOnlyList<string> DownloadMavenMirrors { get; private set; } = new List<string>
+        {
+            "https://bmclapi2.bangbang93.com/maven"
+        };
 
         public static string AppName { get; private set; } = "PocketMC";
         public static string AppTitle { get; private set; } = "PocketMC";
@@ -56,6 +168,7 @@ namespace PocketMC.Infrastructure.Configuration
         public static string LinkContributorDivy { get; private set; } = "https://github.com/divyviradiya2";
         public static string LinkContributorSahaj { get; private set; } = "https://github.com/SizWinz";
         public static string LinkHelperJohndinglesin { get; private set; } = "https://github.com/Johndinglesin";
+        public static string LinkHelperMingsiAmz { get; private set; } = "https://github.com/MingsiAmz";
         public static string LinkDonatorNexVice { get; private set; } = "https://discord.com/users/524387761541742592";
         public static string LinkOrganization { get; private set; } = "https://ds-labs-portfolio.vercel.app";
         public static string LinkPlayitWebsite { get; private set; } = "https://playit.gg";
@@ -82,6 +195,7 @@ namespace PocketMC.Infrastructure.Configuration
         public static string ProviderAdoptiumApi { get; private set; } = "https://api.adoptium.net/v3";
         public static string ProviderModrinthApi { get; private set; } = "https://api.modrinth.com/v2";
         public static string ProviderCurseForgeApi { get; private set; } = "https://api.curseforge.com/v1";
+        public static string ProviderCurseForgeCdn { get; private set; } = "https://edge.forgecdn.net";
         public static string ProviderPlayitApi { get; private set; } = "https://api.playit.gg";
         public static string ProviderPlayitStatus { get; private set; } = "https://status.playit.gg/api/status?days=1";
         public static string ProviderGeyserApi { get; private set; } = "https://download.geysermc.org/v2/projects";
@@ -158,7 +272,15 @@ namespace PocketMC.Infrastructure.Configuration
                 if (File.Exists(configPath))
                 {
                     string content = File.ReadAllText(configPath);
-                    ParseYamlContent(content, preserveLocalVersion: true);
+                    if (TryValidateRemoteConfigYaml(content, out string? rejection))
+                    {
+                        ParseYamlContent(content, preserveLocalVersion: true);
+                    }
+                    else
+                    {
+                        // A corrupted/junk cache must never override the embedded baseline.
+                        Debug.WriteLine($"PocketMC local config {configPath} was rejected ({rejection}); using embedded configuration.");
+                    }
                 }
             }
             catch (Exception ex)
@@ -192,10 +314,12 @@ namespace PocketMC.Infrastructure.Configuration
                     var authProxies = new List<string>();
                     var telemetryProxies = new List<string>();
                     var discordApiUrls = new List<string>();
+                    var downloadMirrors = new List<string>();
 
                     bool inAuth = false;
                     bool inTelemetry = false;
                     bool inDiscord = false;
+                    bool inMirrors = false;
 
                     foreach (var rawLine in content.Split('\n'))
                     {
@@ -208,6 +332,7 @@ namespace PocketMC.Infrastructure.Configuration
                             inAuth = true;
                             inTelemetry = false;
                             inDiscord = false;
+                            inMirrors = false;
                             continue;
                         }
                         if (trimmed.StartsWith("telemetry_proxies:"))
@@ -215,6 +340,7 @@ namespace PocketMC.Infrastructure.Configuration
                             inTelemetry = true;
                             inAuth = false;
                             inDiscord = false;
+                            inMirrors = false;
                             continue;
                         }
                         if (trimmed.StartsWith("discord_api_urls:"))
@@ -222,10 +348,19 @@ namespace PocketMC.Infrastructure.Configuration
                             inDiscord = true;
                             inAuth = false;
                             inTelemetry = false;
+                            inMirrors = false;
+                            continue;
+                        }
+                        if (trimmed.StartsWith("download_mirror_tunnels:"))
+                        {
+                            inMirrors = true;
+                            inAuth = false;
+                            inTelemetry = false;
+                            inDiscord = false;
                             continue;
                         }
 
-                        if (trimmed.StartsWith("-") && (inAuth || inTelemetry || inDiscord))
+                        if (trimmed.StartsWith("-") && (inAuth || inTelemetry || inDiscord || inMirrors))
                         {
                             var match = Regex.Match(trimmed, @"-\s*""?([^""\r\n]+)""?");
                             if (match.Success)
@@ -234,15 +369,17 @@ namespace PocketMC.Infrastructure.Configuration
                                 if (inAuth) authProxies.Add(url);
                                 if (inTelemetry) telemetryProxies.Add(url);
                                 if (inDiscord) discordApiUrls.Add(url);
+                                if (inMirrors) downloadMirrors.Add(url);
                             }
                         }
                         else if (!string.IsNullOrWhiteSpace(trimmed))
                         {
-                            if (inAuth || inTelemetry || inDiscord)
+                            if (inAuth || inTelemetry || inDiscord || inMirrors)
                             {
                                 inAuth = false;
                                 inTelemetry = false;
                                 inDiscord = false;
+                                inMirrors = false;
                             }
 
                             if (!preserveLocalVersion)
@@ -318,6 +455,9 @@ namespace PocketMC.Infrastructure.Configuration
                             var helperJohnMatch = Regex.Match(trimmed, @"link_helper_johndinglesin:\s*""?([^""\r\n]+)""?");
                             if (helperJohnMatch.Success) LinkHelperJohndinglesin = helperJohnMatch.Groups[1].Value;
 
+                            var helperMingsiMatch = Regex.Match(trimmed, @"link_helper_mingsiamz:\s*""?([^""\r\n]+)""?");
+                            if (helperMingsiMatch.Success) LinkHelperMingsiAmz = helperMingsiMatch.Groups[1].Value;
+
                             var nexviceMatch = Regex.Match(trimmed, @"link_donator_nexvice:\s*""?([^""\r\n]+)""?");
                             if (nexviceMatch.Success) LinkDonatorNexVice = nexviceMatch.Groups[1].Value;
 
@@ -331,82 +471,108 @@ namespace PocketMC.Infrastructure.Configuration
                             if (playitAgentsMatch.Success) LinkPlayitAgents = playitAgentsMatch.Groups[1].Value;
 
                             var pMojangManifest = Regex.Match(trimmed, @"provider_mojang_manifest:\s*""?([^""\r\n]+)""?");
-                            if (pMojangManifest.Success) ProviderMojangManifest = pMojangManifest.Groups[1].Value;
+                            if (pMojangManifest.Success) ProviderMojangManifest = TrustedUrl(pMojangManifest.Groups[1].Value) ?? ProviderMojangManifest;
 
                             var pMojangProfiles = Regex.Match(trimmed, @"provider_mojang_profiles:\s*""?([^""\r\n]+)""?");
-                            if (pMojangProfiles.Success) ProviderMojangProfiles = pMojangProfiles.Groups[1].Value;
+                            if (pMojangProfiles.Success) ProviderMojangProfiles = TrustedUrl(pMojangProfiles.Groups[1].Value) ?? ProviderMojangProfiles;
 
                             var pPaperMc = Regex.Match(trimmed, @"provider_papermc_api:\s*""?([^""\r\n]+)""?");
-                            if (pPaperMc.Success) ProviderPaperMcApi = pPaperMc.Groups[1].Value;
+                            if (pPaperMc.Success) ProviderPaperMcApi = TrustedUrl(pPaperMc.Groups[1].Value) ?? ProviderPaperMcApi;
 
                             var pPurpur = Regex.Match(trimmed, @"provider_purpur_api:\s*""?([^""\r\n]+)""?");
-                            if (pPurpur.Success) ProviderPurpurApi = pPurpur.Groups[1].Value;
+                            if (pPurpur.Success) ProviderPurpurApi = TrustedUrl(pPurpur.Groups[1].Value) ?? ProviderPurpurApi;
 
                             var pFabricMeta = Regex.Match(trimmed, @"provider_fabric_meta:\s*""?([^""\r\n]+)""?");
-                            if (pFabricMeta.Success) ProviderFabricMeta = pFabricMeta.Groups[1].Value;
+                            if (pFabricMeta.Success) ProviderFabricMeta = TrustedUrl(pFabricMeta.Groups[1].Value) ?? ProviderFabricMeta;
 
                             var pForgeMeta = Regex.Match(trimmed, @"provider_forge_meta:\s*""?([^""\r\n]+)""?");
-                            if (pForgeMeta.Success) ProviderForgeMeta = pForgeMeta.Groups[1].Value;
+                            if (pForgeMeta.Success) ProviderForgeMeta = TrustedUrl(pForgeMeta.Groups[1].Value) ?? ProviderForgeMeta;
 
                             var pForgePromos = Regex.Match(trimmed, @"provider_forge_promotions:\s*""?([^""\r\n]+)""?");
-                            if (pForgePromos.Success) ProviderForgePromotions = pForgePromos.Groups[1].Value;
+                            if (pForgePromos.Success) ProviderForgePromotions = TrustedUrl(pForgePromos.Groups[1].Value) ?? ProviderForgePromotions;
 
                             var pForgeMaven = Regex.Match(trimmed, @"provider_forge_maven:\s*""?([^""\r\n]+)""?");
-                            if (pForgeMaven.Success) ProviderForgeMaven = pForgeMaven.Groups[1].Value;
+                            if (pForgeMaven.Success) ProviderForgeMaven = TrustedUrl(pForgeMaven.Groups[1].Value) ?? ProviderForgeMaven;
 
                             var pNeoForgeMeta = Regex.Match(trimmed, @"provider_neoforge_meta:\s*""?([^""\r\n]+)""?");
-                            if (pNeoForgeMeta.Success) ProviderNeoForgeMeta = pNeoForgeMeta.Groups[1].Value;
+                            if (pNeoForgeMeta.Success) ProviderNeoForgeMeta = TrustedUrl(pNeoForgeMeta.Groups[1].Value) ?? ProviderNeoForgeMeta;
 
                             var pNeoForgeMaven = Regex.Match(trimmed, @"provider_neoforge_maven:\s*""?([^""\r\n]+)""?");
-                            if (pNeoForgeMaven.Success) ProviderNeoForgeMaven = pNeoForgeMaven.Groups[1].Value;
+                            if (pNeoForgeMaven.Success) ProviderNeoForgeMaven = TrustedUrl(pNeoForgeMaven.Groups[1].Value) ?? ProviderNeoForgeMaven;
 
                             var pBedrock = Regex.Match(trimmed, @"provider_bedrock_kittizz:\s*""?([^""\r\n]+)""?");
-                            if (pBedrock.Success) ProviderBedrockKittizz = pBedrock.Groups[1].Value;
+                            if (pBedrock.Success) ProviderBedrockKittizz = TrustedUrl(pBedrock.Groups[1].Value) ?? ProviderBedrockKittizz;
 
                             var pPocketmine = Regex.Match(trimmed, @"provider_pocketmine_releases:\s*""?([^""\r\n]+)""?");
-                            if (pPocketmine.Success) ProviderPocketmineReleases = pPocketmine.Groups[1].Value;
+                            if (pPocketmine.Success) ProviderPocketmineReleases = TrustedUrl(pPocketmine.Groups[1].Value) ?? ProviderPocketmineReleases;
 
                             var pPhp = Regex.Match(trimmed, @"provider_php_releases:\s*""?([^""\r\n]+)""?");
-                            if (pPhp.Success) ProviderPhpReleases = pPhp.Groups[1].Value;
+                            if (pPhp.Success) ProviderPhpReleases = TrustedUrl(pPhp.Groups[1].Value) ?? ProviderPhpReleases;
 
                             var pAdoptium = Regex.Match(trimmed, @"provider_adoptium_api:\s*""?([^""\r\n]+)""?");
-                            if (pAdoptium.Success) ProviderAdoptiumApi = pAdoptium.Groups[1].Value;
+                            if (pAdoptium.Success) ProviderAdoptiumApi = TrustedUrl(pAdoptium.Groups[1].Value) ?? ProviderAdoptiumApi;
 
                             var pModrinth = Regex.Match(trimmed, @"provider_modrinth_api:\s*""?([^""\r\n]+)""?");
-                            if (pModrinth.Success) ProviderModrinthApi = pModrinth.Groups[1].Value;
+                            if (pModrinth.Success) ProviderModrinthApi = TrustedUrl(pModrinth.Groups[1].Value) ?? ProviderModrinthApi;
 
                             var pCurseForge = Regex.Match(trimmed, @"provider_curseforge_api:\s*""?([^""\r\n]+)""?");
-                            if (pCurseForge.Success) ProviderCurseForgeApi = pCurseForge.Groups[1].Value;
+                            if (pCurseForge.Success) ProviderCurseForgeApi = TrustedUrl(pCurseForge.Groups[1].Value) ?? ProviderCurseForgeApi;
+
+                            var pCurseForgeCdn = Regex.Match(trimmed, @"provider_curseforge_cdn:\s*""?([^""\r\n]+)""?");
+                            if (pCurseForgeCdn.Success) ProviderCurseForgeCdn = TrustedUrl(pCurseForgeCdn.Groups[1].Value) ?? ProviderCurseForgeCdn;
 
                             var pPlayit = Regex.Match(trimmed, @"provider_playit_api:\s*""?([^""\r\n]+)""?");
-                            if (pPlayit.Success) ProviderPlayitApi = pPlayit.Groups[1].Value;
+                            if (pPlayit.Success) ProviderPlayitApi = TrustedUrl(pPlayit.Groups[1].Value) ?? ProviderPlayitApi;
 
                             var pPlayitStatus = Regex.Match(trimmed, @"provider_playit_status:\s*""?([^""\r\n]+)""?");
-                            if (pPlayitStatus.Success) ProviderPlayitStatus = pPlayitStatus.Groups[1].Value;
+                            if (pPlayitStatus.Success) ProviderPlayitStatus = TrustedUrl(pPlayitStatus.Groups[1].Value) ?? ProviderPlayitStatus;
 
                             var pGeyser = Regex.Match(trimmed, @"provider_geyser_api:\s*""?([^""\r\n]+)""?");
-                            if (pGeyser.Success) ProviderGeyserApi = pGeyser.Groups[1].Value;
+                            if (pGeyser.Success) ProviderGeyserApi = TrustedUrl(pGeyser.Groups[1].Value) ?? ProviderGeyserApi;
 
                             var hcPlayit = Regex.Match(trimmed, @"health_check_playit:\s*""?([^""\r\n]+)""?");
-                            if (hcPlayit.Success) HealthCheckPlayit = hcPlayit.Groups[1].Value;
+                            if (hcPlayit.Success) HealthCheckPlayit = TrustedUrl(hcPlayit.Groups[1].Value) ?? HealthCheckPlayit;
 
                             var hcAdoptium = Regex.Match(trimmed, @"health_check_adoptium:\s*""?([^""\r\n]+)""?");
-                            if (hcAdoptium.Success) HealthCheckAdoptium = hcAdoptium.Groups[1].Value;
+                            if (hcAdoptium.Success) HealthCheckAdoptium = TrustedUrl(hcAdoptium.Groups[1].Value) ?? HealthCheckAdoptium;
 
                             var hcModrinth = Regex.Match(trimmed, @"health_check_modrinth:\s*""?([^""\r\n]+)""?");
-                            if (hcModrinth.Success) HealthCheckModrinth = hcModrinth.Groups[1].Value;
+                            if (hcModrinth.Success) HealthCheckModrinth = TrustedUrl(hcModrinth.Groups[1].Value) ?? HealthCheckModrinth;
 
                             var bCloudflaredUrl = Regex.Match(trimmed, @"binary_cloudflared_download_url:\s*""?([^""\r\n]+)""?");
-                            if (bCloudflaredUrl.Success) BinaryCloudflaredDownloadUrl = bCloudflaredUrl.Groups[1].Value;
+                            if (bCloudflaredUrl.Success) BinaryCloudflaredDownloadUrl = TrustedUrl(bCloudflaredUrl.Groups[1].Value) ?? BinaryCloudflaredDownloadUrl;
 
                             var bCloudflaredSha = Regex.Match(trimmed, @"binary_cloudflared_sha256:\s*""?([^""\r\n]+)""?");
                             if (bCloudflaredSha.Success) BinaryCloudflaredSha256 = bCloudflaredSha.Groups[1].Value;
                         }
                     }
 
-                    if (authProxies.Count > 0) AuthProxies = authProxies;
-                    if (telemetryProxies.Count > 0) TelemetryProxies = telemetryProxies;
-                    if (discordApiUrls.Count > 0) DiscordApiUrls = discordApiUrls;
+                    // Drop untrusted entries (userinfo, http, malformed) item-by-item so a single
+                    // poisoned URL in the config cannot redirect auth/telemetry/download traffic,
+                    // while still applying the trusted ones. Only replace the built-in defaults
+                    // when at least one trusted entry survives — an all-poisoned list keeps the
+                    // known-good defaults rather than leaving no fallback at all.
+                    var trustedAuthProxies = authProxies.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedAuthProxies.Count > 0) AuthProxies = trustedAuthProxies;
+
+                    var trustedTelemetryProxies = telemetryProxies.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedTelemetryProxies.Count > 0) TelemetryProxies = trustedTelemetryProxies;
+
+                    var trustedDiscordApiUrls = discordApiUrls.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedDiscordApiUrls.Count > 0) DiscordApiUrls = trustedDiscordApiUrls;
+
+                    var trustedDownloadMirrors = downloadMirrors.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                    if (trustedDownloadMirrors.Count > 0) DownloadMirrorTunnels = trustedDownloadMirrors;
+
+                    var configuredMavenMirrors = ParseUrlList(content, "download_maven_mirrors");
+                    if (configuredMavenMirrors != null)
+                    {
+                        var trustedMavenMirrors = configuredMavenMirrors.Where(AppConfig.IsTrustedConfigUrl).ToList();
+                        if (trustedMavenMirrors.Count > 0)
+                        {
+                            DownloadMavenMirrors = trustedMavenMirrors;
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -443,7 +609,7 @@ namespace PocketMC.Infrastructure.Configuration
                 if (response.IsSuccessStatusCode)
                 {
                     string yaml = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
-                    if (!string.IsNullOrWhiteSpace(yaml) && (yaml.Contains("link_") || yaml.Contains("provider_") || yaml.Contains("app_") || yaml.Contains("version")))
+                    if (TryValidateRemoteConfigYaml(yaml, out string? rejection))
                     {
                         ParseYamlContent(yaml, preserveLocalVersion: true);
 
@@ -474,6 +640,32 @@ namespace PocketMC.Infrastructure.Configuration
             }
 
             return false;
+        }
+
+        /// <summary>Reads a simple YAML list section such as "download_maven_mirrors:".</summary>
+        private static List<string>? ParseUrlList(string content, string key)
+        {
+            var result = new List<string>();
+            bool collecting = false;
+            foreach (var rawLine in content.Split('\n'))
+            {
+                var trimmed = rawLine.Split('#')[0].Trim();
+                if (string.IsNullOrWhiteSpace(trimmed)) continue;
+
+                if (trimmed.StartsWith(key + ":", StringComparison.Ordinal))
+                {
+                    collecting = true;
+                    continue;
+                }
+
+                if (!collecting) continue;
+                if (!trimmed.StartsWith("-", StringComparison.Ordinal)) break;
+
+                var match = Regex.Match(trimmed, "-\\s*\"?([^\"\\r\\n]+)\"?");
+                if (match.Success) result.Add(match.Groups[1].Value.Trim());
+            }
+
+            return result.Count > 0 ? result : null;
         }
 
         private static Stream? OpenConfigStream()

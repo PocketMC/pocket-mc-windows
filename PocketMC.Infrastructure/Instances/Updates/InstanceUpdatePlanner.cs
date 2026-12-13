@@ -25,7 +25,7 @@ public sealed class InstanceUpdatePlanner
             throw new ArgumentException("Target Minecraft version is required.", nameof(targetMinecraftVersion));
         }
 
-        InstanceMetadata targetMetadata = CloneMetadata(currentMetadata);
+        InstanceMetadata targetMetadata = currentMetadata.Clone();
         bool mcVersionChanged = !string.Equals(targetMetadata.MinecraftVersion, targetMinecraftVersion.Trim(), StringComparison.OrdinalIgnoreCase);
         
         targetMetadata.MinecraftVersion = targetMinecraftVersion.Trim();
@@ -66,7 +66,7 @@ public sealed class InstanceUpdatePlanner
             OperationId = Guid.NewGuid(),
             InstanceId = currentMetadata.Id,
             ServerDir = Path.GetFullPath(serverDir),
-            CurrentMetadata = CloneMetadata(currentMetadata),
+            CurrentMetadata = currentMetadata.Clone(),
             TargetMetadata = targetMetadata,
             CurrentMinecraftVersion = currentMetadata.MinecraftVersion,
             TargetMinecraftVersion = targetMetadata.MinecraftVersion,
@@ -99,11 +99,5 @@ public sealed class InstanceUpdatePlanner
         }
 
         return "server.jar";
-    }
-
-    private static InstanceMetadata CloneMetadata(InstanceMetadata metadata)
-    {
-        string json = JsonSerializer.Serialize(metadata);
-        return JsonSerializer.Deserialize<InstanceMetadata>(json) ?? new InstanceMetadata();
     }
 }

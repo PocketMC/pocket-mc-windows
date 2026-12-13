@@ -22,11 +22,11 @@ PocketMC is a native WPF/.NET 8 desktop app for local Minecraft server hosting. 
 ├── PocketMC.RemoteControl          # Embedded ASP.NET Core web server, REST API & WebSocket console
 ├── PocketMC.Desktop                # WPF UI (Wpf.Ui), MVVM ViewModels, Pages, DI Composition
 │
-├── PocketMC.Domain.Tests           # Isolated domain model and security unit tests (79 tests)
-├── PocketMC.Application.Tests      # Isolated use case & policy tests with mocked infrastructure (50 tests)
-├── PocketMC.Infrastructure.Tests   # Concrete provider, network, process & cloud integration tests (298 tests)
-├── PocketMC.RemoteControl.Tests    # Web dashboard host, auth & tunnel provider tests (46 tests)
-├── PocketMC.Desktop.Tests          # WPF ViewModel, navigation, dialog & XAML binding tests (207 tests)
+├── PocketMC.Domain.Tests           # Isolated domain model and security unit tests
+├── PocketMC.Application.Tests      # Isolated use case & policy tests with mocked infrastructure
+├── PocketMC.Infrastructure.Tests   # Concrete provider, network, process & cloud integration tests
+├── PocketMC.RemoteControl.Tests    # Web dashboard host, auth & tunnel provider tests
+├── PocketMC.Desktop.Tests          # WPF ViewModel, navigation, dialog & XAML binding tests
 │
 └── pocketmc.yml                    # Single Source of Truth for configs
 ```
@@ -58,7 +58,7 @@ dotnet run --project PocketMC.Desktop/PocketMC.Desktop.csproj
 
 ### Testing
 ```bash
-# Run all 680 tests across the full solution (100% pass rate)
+# Run all tests across the full solution (100% pass rate; count grows as tests are added)
 dotnet test PocketMC.Desktop.sln
 
 # Target specific architectural layers

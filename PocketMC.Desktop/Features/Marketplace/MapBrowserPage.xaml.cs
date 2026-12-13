@@ -1,5 +1,6 @@
 using PocketMC.Desktop.Core.Interfaces;
 using PocketMC.Domain.Exceptions;
+using PocketMC.Desktop.Localization;
 using Microsoft.Extensions.DependencyInjection;
 using PocketMC.Application.Services.Shell;
 using System;
@@ -22,34 +23,79 @@ using PocketMC.Desktop.Infrastructure;
 
 namespace PocketMC.Desktop.Features.Marketplace
 {
+    public enum MarketplacePackKind { World, DataPack, ResourcePack }
+
     public partial class MapBrowserPage : Page
     {
         private readonly IAppNavigationService _navigationService;
         private readonly CurseForgeService _curseForge;
         private readonly IHttpClientFactory _httpClientFactory;
+        private readonly ModrinthService _modrinth;
+        private readonly MarketplacePackKind _kind;
+        private readonly Func<string, string, bool>? _isInstalled;
         private readonly string _mcVersion;
+        private readonly string? _serverType;
         private readonly ObservableCollection<ModrinthHit> _results = new();
         private int _currentOffset = 0;
         private bool _isLoadingMore = false;
         private bool _hasMoreResults = true;
         private System.Threading.CancellationTokenSource? _searchCts;
+        private int _searchGeneration;
 
         public event Action<string>? OnMapDownloaded;
+
+        /// <summary>Raised for resource packs: (download url, sha1 or null). Servers fetch the pack themselves.</summary>
+        public event Action<string, string?>? OnResourcePackSelected;
+
+        /// <summary>Raised with full marketplace metadata when a resource pack is chosen.</summary>
+        public event Action<ResourcePackSelection>? OnResourcePackMetadataSelected;
+
+        /// <summary>Raised for data packs: (provider name, project id). The caller downloads and tracks the pack.</summary>
+        public event Action<string, string>? OnDataPackSelected;
+
+        /// <summary>Async handler for data pack installation with dependency confirmation; returns true if anything was installed.</summary>
+        public Func<string, string, Task<bool>>? OnDataPackInstallRequested { get; set; }
+
+        private bool UseModrinth => _kind != MarketplacePackKind.World && CmbSource.SelectedIndex == 0;
+        private string ModrinthType => _kind == MarketplacePackKind.DataPack ? "project_type:datapack" : "project_type:resourcepack";
 
         public MapBrowserPage(
             IAppNavigationService navigationService,
             CurseForgeService curseForge,
+            ModrinthService modrinth,
             IHttpClientFactory httpClientFactory,
-            string mcVersion)
+            string mcVersion,
+            MarketplacePackKind kind = MarketplacePackKind.World,
+            string? serverType = null,
+            Func<string, string, bool>? isInstalled = null)
         {
             InitializeComponent();
             _navigationService = navigationService;
             _curseForge = curseForge;
+            _modrinth = modrinth;
+            _kind = kind;
+            _isInstalled = isInstalled;
             _httpClientFactory = httpClientFactory;
             _mcVersion = mcVersion;
+            _serverType = serverType;
 
             ListResults.ItemsSource = _results;
-            TxtMcVersion.Text = _mcVersion == "*" ? "All Versions" : $"Minecraft {_mcVersion}";
+            if (kind == MarketplacePackKind.World)
+            {
+                CmbSource.IsEnabled = false;
+            }
+            else
+            {
+                bool data = kind == MarketplacePackKind.DataPack;
+                TxtTitle.Text = data ? L.T("Data Packs Browser") : L.T("Resource Packs Browser");
+                TxtSearch.PlaceholderText = data ? L.T("Search data packs...") : L.T("Search resource packs...");
+                CmbCategory.Visibility = Visibility.Collapsed;
+                LblCategory.Visibility = Visibility.Collapsed;
+                CmbSource.SelectedIndex = 0;
+            }
+            TxtMcVersion.Text = MarketplaceFilterFormatter.FormatCompatibilityLabel(_serverType, _mcVersion);
+            TxtMcVersion.ToolTip = MarketplaceFilterFormatter.FormatCompatibilityTooltip(_serverType, _mcVersion);
+            IconMcVersion.ToolTip = TxtMcVersion.ToolTip;
 
             Loaded += async (s, e) => await RefreshResultsAsync();
             ScrollViewerHelper.EnableMouseWheelScrolling(this, ResultsScrollViewer);
@@ -85,6 +131,10 @@ namespace PocketMC.Desktop.Features.Marketplace
 
         private async Task RefreshResultsAsync(bool append = false)
         {
+            int generation = append
+                ? _searchGeneration
+                : System.Threading.Interlocked.Increment(ref _searchGeneration);
+
             if (!append)
             {
                 _currentOffset = 0;
@@ -114,13 +164,30 @@ namespace PocketMC.Desktop.Features.Marketplace
                     categoryId = catVal;
                 }
 
-                // Maps/Worlds class ID is 17 in CurseForge API
-                var hits = await _curseForge.SearchAsync("project_type:world", _mcVersion, "", query, _currentOffset, sortField, "desc", categoryId);
+                List<ModrinthHit> hits;
+                if (UseModrinth)
+                {
+                    string index = sortField switch { 2 or 6 => "downloads", 3 => "updated", _ => "relevance" };
+                    hits = await _modrinth.SearchAsync(ModrinthType, _mcVersion, Array.Empty<string>(), index, query, _currentOffset);
+                }
+                else
+                {
+                    // CurseForge class IDs: worlds 17, data packs 6945, resource packs 12
+                    string cfType = _kind switch { MarketplacePackKind.DataPack => "6945", MarketplacePackKind.ResourcePack => "12", _ => "project_type:world" };
+                    hits = await _curseForge.SearchAsync(cfType, _mcVersion, "", query, _currentOffset, sortField, "desc", categoryId);
+                }
+
+                if (generation != _searchGeneration) return;
 
                 foreach (var hit in hits)
                 {
                     if (!_results.Any(r => r.Slug == hit.Slug))
+                    {
+                        // CurseForge hits carry the project id in Slug; Modrinth has a separate project id.
+                        hit.IsInstalled = _isInstalled?.Invoke(UseModrinth ? "Modrinth" : "CurseForge",
+                            string.IsNullOrEmpty(hit.ProjectId) ? hit.Slug : hit.ProjectId) ?? false;
                         _results.Add(hit);
+                    }
                 }
 
                 _currentOffset += hits.Count;
@@ -133,11 +200,14 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
             catch (Exception ex)
             {
-                PocketMC.Desktop.Infrastructure.AppDialog.ShowError("Search Error", $"Search failed: {ex.Message}");
+                PocketMC.Desktop.Infrastructure.AppDialog.ShowError("Search Error", L.F("Search failed: {0}", ex.Message));
             }
             finally
             {
-                ProgressSearching.Visibility = Visibility.Collapsed;
+                if (generation == _searchGeneration)
+                {
+                    ProgressSearching.Visibility = Visibility.Collapsed;
+                }
 
                 if (keyError != null)
                 {
@@ -148,13 +218,13 @@ namespace PocketMC.Desktop.Features.Marketplace
 
                     if (keyError.IsMissingKey)
                     {
-                        TxtCurseForgeKeyTitle.Text = "CurseForge API Key Required";
-                        TxtCurseForgeKeyDetail.Text = "CurseForge requires a free API key to search and download worlds. Enter your key to continue.";
+                        TxtCurseForgeKeyTitle.Text = L.T("CurseForge API Key Required");
+                        TxtCurseForgeKeyDetail.Text = L.T("CurseForge requires a free API key to search and download worlds. Enter your key to continue.");
                     }
                     else
                     {
-                        TxtCurseForgeKeyTitle.Text = "Invalid CurseForge API Key";
-                        TxtCurseForgeKeyDetail.Text = "Your CurseForge API key was rejected (403 Forbidden). Please check that your key is entered correctly and has active permissions.";
+                        TxtCurseForgeKeyTitle.Text = L.T("Invalid CurseForge API Key");
+                        TxtCurseForgeKeyDetail.Text = L.T("Your CurseForge API key was rejected (403 Forbidden). Please check that your key is entered correctly and has active permissions.");
                     }
                 }
                 else
@@ -170,11 +240,11 @@ namespace PocketMC.Desktop.Features.Marketplace
                         string query = TxtSearch.Text?.Trim() ?? "";
                         if (!string.IsNullOrEmpty(query))
                         {
-                            TxtEmptyStateDetail.Text = $"No worlds or maps matched \"{query}\". Try checking for spelling errors or clearing the category filter.";
+                            TxtEmptyStateDetail.Text = L.F("No worlds or maps matched \"{0}\". Try checking for spelling errors or clearing the category filter.", query);
                         }
                         else
                         {
-                            TxtEmptyStateDetail.Text = "No worlds or maps found for the selected criteria. Try changing the category filter or search terms.";
+                            TxtEmptyStateDetail.Text = L.T("No worlds or maps found for the selected criteria. Try changing the category filter or search terms.");
                         }
                     }
                 }
@@ -262,6 +332,17 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
         }
 
+        private void RefreshInstalledStates(string providerName)
+        {
+            if (_isInstalled == null) return;
+
+            foreach (var hit in _results)
+            {
+                string id = string.IsNullOrEmpty(hit.ProjectId) ? hit.Slug : hit.ProjectId;
+                hit.IsInstalled = _isInstalled(providerName, id);
+            }
+        }
+
         private void ShowCurseForgeApiKeyDialog()
         {
             bool goToSettings = PocketMC.Desktop.Infrastructure.AppDialog.Confirm(
@@ -287,8 +368,38 @@ namespace PocketMC.Desktop.Features.Marketplace
                 return;
             }
 
+            if (_kind == MarketplacePackKind.DataPack)
+            {
+                string providerName = UseModrinth ? "Modrinth" : "CurseForge";
+                if (OnDataPackInstallRequested != null)
+                {
+                    btn.IsEnabled = false;
+                    btn.Content = L.T("Resolving...");
+                    try
+                    {
+                        bool installed = await OnDataPackInstallRequested(providerName, slug);
+                        if (installed)
+                        {
+                            RefreshInstalledStates(providerName);
+                        }
+                    }
+                    finally
+                    {
+                        btn.ClearValue(ContentControl.ContentProperty);
+                        btn.ClearValue(UIElement.IsEnabledProperty);
+                    }
+                }
+                else
+                {
+                    OnDataPackSelected?.Invoke(providerName, slug);
+                    _navigationService.NavigateBack();
+                }
+                return;
+            }
+
             btn.IsEnabled = false;
-            btn.Content = "Downloading...";
+            // Resource packs are only linked in server.properties, nothing is downloaded.
+            btn.Content = _kind == MarketplacePackKind.ResourcePack ? L.T("Applying...") : L.T("Downloading...");
 
             var cts = new System.Threading.CancellationTokenSource();
             string? destFile = null;
@@ -296,23 +407,68 @@ namespace PocketMC.Desktop.Features.Marketplace
 
             try
             {
-                var version = await _curseForge.GetLatestVersionAsync(slug, _mcVersion == "*" ? "" : _mcVersion, "");
+                string mc = _mcVersion == "*" ? "" : _mcVersion;
+                ModrinthVersion? version = null;
+                if (UseModrinth)
+                {
+                    foreach (var cand in ModrinthService.BuildMinecraftVersionCandidates(mc))
+                    {
+                        version = await _modrinth.GetLatestVersionAsync(slug, cand);
+                        if (version != null) break;
+                    }
+                }
+                else
+                {
+                    version = await _curseForge.GetLatestVersionAsync(slug, mc, "");
+                }
 
                 if (version == null || version.Files.Count == 0)
                 {
-                    PocketMC.Desktop.Infrastructure.AppDialog.ShowWarning("Not Found", "No compatible world version found on CurseForge.");
+                    PocketMC.Desktop.Infrastructure.AppDialog.ShowWarning(L.T("Not Found"), L.T("No compatible world version found on CurseForge."));
                     btn.IsEnabled = true;
-                    btn.Content = "Import";
+                    btn.Content = L.T("Import");
                     return;
                 }
 
                 var file = version.Files.FirstOrDefault(f => f.IsPrimary) ?? version.Files[0];
+
+                if (_kind == MarketplacePackKind.ResourcePack)
+                {
+                    file.Hashes.TryGetValue("sha1", out string? sha1);
+                    ModrinthHit? selectedHit = btn.DataContext as ModrinthHit;
+                    string providerName = UseModrinth ? "Modrinth" : "CurseForge";
+                    string projectId = !string.IsNullOrWhiteSpace(selectedHit?.ProjectId)
+                        ? selectedHit!.ProjectId
+                        : (!string.IsNullOrWhiteSpace(version.ProjectId) ? version.ProjectId : slug);
+                    string displayName = !string.IsNullOrWhiteSpace(selectedHit?.Title)
+                        ? selectedHit!.Title
+                        : Path.GetFileNameWithoutExtension(file.FileName);
+                    string? versionName = !string.IsNullOrWhiteSpace(version.VersionNumber)
+                        ? version.VersionNumber
+                        : (!string.IsNullOrWhiteSpace(version.Name) ? version.Name : null);
+
+                    OnResourcePackMetadataSelected?.Invoke(new ResourcePackSelection(
+                        DownloadUrl: file.Url,
+                        Sha1Hash: sha1 ?? "",
+                        FileName: file.FileName,
+                        DisplayName: string.IsNullOrWhiteSpace(displayName) ? file.FileName : displayName,
+                        Provider: providerName,
+                        ProjectId: projectId,
+                        VersionId: version.Id,
+                        VersionName: versionName,
+                        MinecraftVersion: string.IsNullOrWhiteSpace(mc) ? null : mc,
+                        IconUrl: selectedHit?.IconUrl));
+
+                    OnResourcePackSelected?.Invoke(file.Url, sha1);
+                    _navigationService.NavigateBack();
+                    return;
+                }
                 string safeFileName = MarketplaceFileNameSanitizer.RequireSafeFileName(file.FileName);
                 destFile = Path.Combine(Path.GetTempPath(), safeFileName);
 
                 var dialog = new ProgressDialogWindow(
                     "Downloading Map",
-                    $"Downloading {file.FileName}...",
+                    L.F("Downloading {0}...", file.FileName),
                     async (progress, ct) =>
                     {
                         using var httpClient = _httpClientFactory.CreateClient("PocketMC.Downloads");
@@ -376,18 +532,18 @@ namespace PocketMC.Desktop.Features.Marketplace
                         try { File.Delete(destFile); } catch { }
                     }
                     btn.IsEnabled = true;
-                    btn.Content = "Import";
+                    btn.Content = L.T("Import");
                 }
             }
             catch (Exception ex)
             {
-                PocketMC.Desktop.Infrastructure.AppDialog.ShowError("Error", "Download failed: " + ex.Message);
+                PocketMC.Desktop.Infrastructure.AppDialog.ShowError(L.T("Error"), L.F("Download failed: {0}", ex.Message));
                 if (!string.IsNullOrEmpty(destFile) && File.Exists(destFile))
                 {
                     try { File.Delete(destFile); } catch { }
                 }
                 btn.IsEnabled = true;
-                btn.Content = "Import";
+                btn.Content = L.T("Import");
             }
         }
 

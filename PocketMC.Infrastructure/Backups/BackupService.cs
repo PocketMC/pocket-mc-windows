@@ -2,13 +2,16 @@ using PocketMC.Infrastructure.Configuration;
 using PocketMC.Application.Services.Instances;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using PocketMC.Application.Interfaces;
 using PocketMC.Domain.Models;
 using PocketMC.Domain.Security;
 
@@ -35,6 +38,26 @@ public class BackupService
         @"(saved the game|saved the world|saved chunks|saved all chunks|all dimensions are saved|world saved)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
+
+    private static readonly Regex BedrockSaveReadyRegex = new(
+        @"Data saved\.\s*Files are now ready to be copied\.",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    private static readonly Regex BedrockSaveResumedRegex = new(
+        @"Changes\s+to\s+the\s+(?:world|level)\s+are\s+resumed\.?",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromSeconds(1));
+
+    private static readonly Regex LeadingBracketPrefixRegex = new(
+        @"^\s*(?:\[[^\]]+\]\s*)+",
+        RegexOptions.Compiled,
+        TimeSpan.FromSeconds(1));
+
+    internal TimeSpan BedrockSaveTimeout { get; set; } = TimeSpan.FromSeconds(20);
+    internal TimeSpan BedrockSavePollInterval { get; set; } = TimeSpan.FromMilliseconds(500);
+    internal TimeSpan BedrockSettleDelay { get; set; } = TimeSpan.FromMilliseconds(100);
+    internal TimeSpan BedrockResumeTimeout { get; set; } = TimeSpan.FromSeconds(10);
 
     private readonly ServerProcessManager _serverProcessManager;
     private readonly ServerConfigurationService _configService;
@@ -101,9 +124,23 @@ public class BackupService
         metadata.LastBackupTime = DateTime.UtcNow;
         SaveMetadata(metadata, serverDir);
 
-        // Prune old backups
-        var backupDir = GetBackupDirectory(serverDir, metadata);
-        PruneOldBackups(backupDir, Math.Max(1, metadata.MaxBackupsToKeep), metadata.Id);
+        // Prune old backups when automated retention is enabled
+        if (metadata.EnableAutomatedBackupRetention &&
+            !(isManualBackup && metadata.ExcludeManualBackupsFromKeepLimit))
+        {
+            var backupDir = GetBackupDirectory(serverDir, metadata);
+            HashSet<string>? excludedFiles = null;
+            if (metadata.ExcludeManualBackupsFromKeepLimit)
+            {
+                var retentionManifest = BackupManifest.Load(serverDir);
+                excludedFiles = retentionManifest.Entries
+                    .Where(e => e.Trigger == BackupTrigger.Manual && !string.IsNullOrWhiteSpace(e.FileName))
+                    .Select(e => Path.GetFileName(e.FileName))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+
+            PruneOldBackups(backupDir, Math.Max(1, metadata.MaxBackupsToKeep), metadata.Id, excludedFiles);
+        }
 
         // Purge manifest entries whose files were pruned
         try
@@ -295,22 +332,52 @@ public class BackupService
             }
         }
 
-        bool isRunning = _serverProcessManager.IsRunning(metadata.Id);
-        var process = _serverProcessManager.GetProcess(metadata.Id);
+        var (isRunning, process) = GetServerProcessState(metadata.Id);
         var skippedFiles = new List<string>();
+        LocalBackupResult result;
+        bool bedrockHoldSent = false;
+        bool javaSyncUsedRcon = false;
+        bool javaSyncUsedConsole = false;
+        IReadOnlyDictionary<string, long>? bedrockSnapshotLengths = null;
 
         try
         {
             if (isRunning && process != null)
             {
-                if (!metadata.Compatibility.IsJavaEngine)
-                    throw new InvalidOperationException("Stop Bedrock or PocketMine before backing up. Live snapshots require an engine-specific save protocol.");
-                if (!await TrySyncSaveViaRconAsync(serverDir, onProgress))
-                    throw new InvalidOperationException("Live backups require RCON and a confirmed flushed save. Stop the server or configure RCON.");
+                if (metadata.Compatibility.Family == EngineFamily.Bedrock)
+                {
+                    if (process.State != ServerState.Online)
+                        throw new InvalidOperationException("Wait for Bedrock to finish starting or stop it before backing up.");
+
+                    bedrockHoldSent = true;
+                    bedrockSnapshotLengths = await PrepareBedrockSaveSnapshotAsync(process, roots[0].DirectoryPath, onProgress);
+                }
+                else if (!metadata.Compatibility.IsJavaEngine)
+                {
+                    throw new InvalidOperationException("Stop PocketMine before backing up. Live snapshots require an engine-specific save protocol.");
+                }
+                else if (await TrySyncSaveViaRconAsync(serverDir, onProgress))
+                {
+                    javaSyncUsedRcon = true;
+                }
+                else if (process.State == ServerState.Online && await TrySyncSaveViaConsoleAsync(process, onProgress))
+                {
+                    javaSyncUsedConsole = true;
+                }
+                else
+                {
+                    throw new InvalidOperationException("Live backups require RCON or an online console to flush world saves. Stop the server or wait until it finishes starting.");
+                }
             }
 
             onProgress?.Invoke("Compressing world...");
-            await Task.Run(() => CreateWorldArchive(roots, zipPath, progress));
+            await Task.Run(() => CreateWorldArchive(
+                roots,
+                zipPath,
+                progress,
+                limits: null,
+                snapshotFileLengths: bedrockSnapshotLengths,
+                allowSharedRead: bedrockSnapshotLengths != null));
 
             var zipInfo = new FileInfo(zipPath);
             if (!zipInfo.Exists || zipInfo.Length == 0)
@@ -325,7 +392,7 @@ public class BackupService
                 onProgress?.Invoke("Backup complete!");
 
             FileUtils.PromoteFile(zipPath, completedPath);
-            return new LocalBackupResult { Success = true, ZipPath = completedPath };
+            result = new LocalBackupResult { Success = true, ZipPath = completedPath };
         }
         catch (Exception ex)
         {
@@ -334,13 +401,37 @@ public class BackupService
                 TryDeleteFile(zipPath, "partial backup ZIP");
             }
             _logger.LogError(ex, "Backup failed for server {ServerName}.", metadata.Name);
-            return new LocalBackupResult { Success = false, Error = ex };
+            result = new LocalBackupResult { Success = false, Error = ex };
         }
-        finally
+
+        // Resuming world saving happens after the backup outcome is fixed: a broken RCON channel
+        // must not turn an already promoted backup into a reported failure.
+        if (isRunning && process != null && bedrockHoldSent && GetServerProcessState(metadata.Id).IsRunning)
         {
-            if (isRunning && process != null && metadata.Compatibility.IsJavaEngine && _serverProcessManager.IsRunning(metadata.Id))
+            try
             {
-                try
+                onProgress?.Invoke("Resuming Bedrock world saving (save resume)...");
+                await ResumeBedrockSaveAsync(process);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "World saving could not be resumed. Run save resume on the server immediately.");
+                if (result.Success)
+                {
+                    result = new LocalBackupResult
+                    {
+                        Success = false,
+                        Error = new InvalidOperationException(
+                            "Backup was created, but world saving could not be resumed. Run save resume on the server immediately.", ex)
+                    };
+                }
+            }
+        }
+        else if (isRunning && process != null && metadata.Compatibility.IsJavaEngine && (javaSyncUsedRcon || javaSyncUsedConsole) && GetServerProcessState(metadata.Id).IsRunning)
+        {
+            try
+            {
+                if (javaSyncUsedRcon)
                 {
                     if (!_configService.TryGetProperty(serverDir, "rcon.password", out string? password) || string.IsNullOrEmpty(password))
                         throw new InvalidOperationException("RCON credentials are missing.");
@@ -351,13 +442,27 @@ public class BackupService
                     if (!response.Contains("enabled", StringComparison.OrdinalIgnoreCase) && !response.Contains("already", StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("The server did not confirm save-on.");
                 }
-                catch (Exception ex)
+                else if (javaSyncUsedConsole)
                 {
-                    _logger.LogCritical(ex, "World saving could not be resumed. Run save-on on the server immediately.");
-                    throw new InvalidOperationException("World saving could not be resumed. Run save-on on the server immediately.", ex);
+                    await ResumeJavaSaveViaConsoleAsync(process);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogCritical(ex, "World saving could not be resumed. Run save-on on the server immediately.");
+                if (result.Success)
+                {
+                    result = new LocalBackupResult
+                    {
+                        Success = false,
+                        Error = new InvalidOperationException(
+                            "Backup was created, but world saving could not be resumed. Run save-on on the server immediately.", ex)
+                    };
                 }
             }
         }
+
+        return result;
     }
 
     private string ResolveWorldDirectory(InstanceMetadata metadata, string serverDir)
@@ -464,7 +569,240 @@ public class BackupService
         }
     }
 
+    private async Task<bool> TrySyncSaveViaConsoleAsync(IServerProcess process, Action<string>? onProgress)
+    {
+        var saveCompleted = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void HandleLine(string line)
+        {
+            if (!string.IsNullOrWhiteSpace(line) && SaveCompletedRegex.IsMatch(line))
+            {
+                saveCompleted.TrySetResult(true);
+            }
+        }
+
+        process.OnOutputLine += HandleLine;
+        try
+        {
+            onProgress?.Invoke("Syncing via console: save-off");
+            await process.WriteInputAsync("save-off");
+            onProgress?.Invoke("Syncing via console: save-all");
+            await process.WriteInputAsync("save-all flush");
+
+            Task completed = await Task.WhenAny(saveCompleted.Task, Task.Delay(BedrockSaveTimeout));
+            return completed == saveCompleted.Task && await saveCompleted.Task;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Console live save sync failed.");
+            return false;
+        }
+        finally
+        {
+            process.OnOutputLine -= HandleLine;
+        }
+    }
+
+    private static async Task ResumeJavaSaveViaConsoleAsync(IServerProcess process)
+    {
+        await process.WriteInputAsync("save-on");
+    }
+
+    internal virtual (bool IsRunning, IServerProcess? Process) GetServerProcessState(Guid instanceId)
+    {
+        bool isRunning = _serverProcessManager.IsRunning(instanceId);
+        return (isRunning, _serverProcessManager.GetProcess(instanceId));
+    }
+
+    private async Task<IReadOnlyDictionary<string, long>> PrepareBedrockSaveSnapshotAsync(
+        IServerProcess process,
+        string worldRootDir,
+        Action<string>? onProgress)
+    {
+        string levelName = Path.GetFileName(worldRootDir);
+        var sync = new object();
+        bool readySeen = false;
+        var snapshotFiles = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        var signal = new SemaphoreSlim(0);
+
+        void HandleLine(string line)
+        {
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                return;
+            }
+
+            bool shouldSignal = false;
+            lock (sync)
+            {
+                Match readyMatch = BedrockSaveReadyRegex.Match(line);
+                if (readyMatch.Success)
+                {
+                    readySeen = true;
+                    string remainder = line[(readyMatch.Index + readyMatch.Length)..];
+                    if (!string.IsNullOrWhiteSpace(remainder))
+                    {
+                        TryParseBedrockSaveQueryLine(remainder, levelName, worldRootDir, snapshotFiles);
+                    }
+                    shouldSignal = snapshotFiles.Count > 0;
+                }
+                else if (readySeen)
+                {
+                    if (TryParseBedrockSaveQueryLine(line, levelName, worldRootDir, snapshotFiles) && snapshotFiles.Count > 0)
+                    {
+                        shouldSignal = true;
+                    }
+                }
+            }
+
+            if (shouldSignal)
+            {
+                signal.Release();
+            }
+        }
+
+        process.OnOutputLine += HandleLine;
+        try
+        {
+            onProgress?.Invoke("Holding Bedrock world saves (save hold)...");
+            await process.WriteInputAsync("save hold");
+
+            DateTime deadline = DateTime.UtcNow + BedrockSaveTimeout;
+            while (DateTime.UtcNow < deadline)
+            {
+                if (process.State is ServerState.Stopped or ServerState.Crashed)
+                {
+                    throw new InvalidOperationException("Bedrock server stopped while preparing live backup snapshot.");
+                }
+
+                onProgress?.Invoke("Querying Bedrock snapshot files (save query)...");
+                await process.WriteInputAsync("save query");
+
+                TimeSpan remaining = deadline - DateTime.UtcNow;
+                TimeSpan waitTime = remaining < BedrockSavePollInterval ? remaining : BedrockSavePollInterval;
+                if (waitTime > TimeSpan.Zero)
+                {
+                    await signal.WaitAsync(waitTime);
+                }
+
+                bool hasSnapshot;
+                lock (sync)
+                {
+                    hasSnapshot = readySeen && snapshotFiles.Count > 0;
+                }
+
+                if (hasSnapshot)
+                {
+                    if (BedrockSettleDelay > TimeSpan.Zero)
+                    {
+                        await Task.Delay(BedrockSettleDelay);
+                    }
+
+                    lock (sync)
+                    {
+                        return new Dictionary<string, long>(snapshotFiles, StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+            }
+
+            throw new InvalidOperationException("Bedrock server did not confirm 'save query' within the timeout. Stop the server to take a backup.");
+        }
+        finally
+        {
+            process.OnOutputLine -= HandleLine;
+            signal.Dispose();
+        }
+    }
+
+    private async Task ResumeBedrockSaveAsync(IServerProcess process)
+    {
+        var resumedTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        void HandleLine(string line)
+        {
+            if (!string.IsNullOrWhiteSpace(line) && BedrockSaveResumedRegex.IsMatch(line))
+            {
+                resumedTcs.TrySetResult(true);
+            }
+        }
+
+        process.OnOutputLine += HandleLine;
+        try
+        {
+            await process.WriteInputAsync("save resume");
+            Task completed = await Task.WhenAny(resumedTcs.Task, Task.Delay(BedrockResumeTimeout));
+            if (completed != resumedTcs.Task || !await resumedTcs.Task)
+            {
+                throw new InvalidOperationException("The Bedrock server did not confirm save resume.");
+            }
+        }
+        finally
+        {
+            process.OnOutputLine -= HandleLine;
+        }
+    }
+
+    internal static bool TryParseBedrockSaveQueryLine(
+        string line,
+        string levelName,
+        string worldRootDir,
+        IDictionary<string, long> target)
+    {
+        string cleaned = LeadingBracketPrefixRegex.Replace(line, string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleaned))
+        {
+            return false;
+        }
+
+        bool parsedAny = false;
+        string[] segments = cleaned.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (string segment in segments)
+        {
+            int colon = segment.LastIndexOf(':');
+            if (colon <= 0 || colon >= segment.Length - 1)
+            {
+                continue;
+            }
+
+            string lengthPart = segment[(colon + 1)..].Trim();
+            if (!long.TryParse(lengthPart, NumberStyles.None, CultureInfo.InvariantCulture, out long length) || length < 0)
+            {
+                continue;
+            }
+
+            string rawPath = segment[..colon].Trim().Replace('\\', '/').TrimStart('/');
+            string worldsPrefix = $"worlds/{levelName}/";
+            string levelPrefix = $"{levelName}/";
+            if (rawPath.StartsWith(worldsPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                rawPath = rawPath[worldsPrefix.Length..];
+            }
+            else if (rawPath.StartsWith(levelPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                rawPath = rawPath[levelPrefix.Length..];
+            }
+
+            if (string.IsNullOrWhiteSpace(rawPath) || PathSafety.ValidateContainedPath(worldRootDir, rawPath) == null)
+            {
+                continue;
+            }
+
+            target[rawPath] = length;
+            parsedAny = true;
+        }
+
+        return parsedAny;
+    }
+
     internal static void CreateWorldArchive(IReadOnlyList<WorldRoot> roots, string zipPath, IProgress<double>? progress, ArchiveLimits? limits = null)
+        => CreateWorldArchive(roots, zipPath, progress, limits, snapshotFileLengths: null, allowSharedRead: false);
+
+    internal static void CreateWorldArchive(
+        IReadOnlyList<WorldRoot> roots,
+        string zipPath,
+        IProgress<double>? progress,
+        ArchiveLimits? limits,
+        IReadOnlyDictionary<string, long>? snapshotFileLengths,
+        bool allowSharedRead)
     {
         limits ??= new ArchiveLimits();
         long bytes = 0;
@@ -480,23 +818,84 @@ public class BackupService
         using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
         using (var manifest = archive.CreateEntry(".pocketmc-worlds.json").Open())
             manifest.Write(layout);
+
+        FileShare shareMode = allowSharedRead
+            ? FileShare.ReadWrite | FileShare.Delete
+            : FileShare.Read;
+        var writtenSnapshotFiles = snapshotFileLengths != null
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : null;
+
         foreach (var root in roots)
         {
             PathSafety.RequireNoLinks(root.DirectoryPath);
             foreach (var file in FileUtils.EnumerateFilesNoLinks(root.DirectoryPath))
             {
                 if (SkipFiles.Contains(Path.GetFileName(file))) continue;
-                using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-                string name = root.RelativePath + "/" + Path.GetRelativePath(root.DirectoryPath, file).Replace('\\', '/');
-                long expectedLength = input.Length;
-                CheckLimits(name, expectedLength);
-                var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
-                using var output = entry.Open();
-                input.CopyTo(output); // Any required-file failure aborts the entire candidate.
-                if (input.Position != expectedLength) throw new IOException($"World file changed while being backed up: {file}");
+
+                string relativeInsideRoot = Path.GetRelativePath(root.DirectoryPath, file).Replace('\\', '/');
+                if (snapshotFileLengths != null && relativeInsideRoot.Equals("db/LOCK", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string name = root.RelativePath + "/" + relativeInsideRoot;
+                if (snapshotFileLengths != null)
+                {
+                    if (snapshotFileLengths.TryGetValue(relativeInsideRoot, out long snapshotLength))
+                    {
+                        using var input = new FileStream(file, FileMode.Open, FileAccess.Read, shareMode);
+                        CheckLimits(name, snapshotLength);
+                        var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
+                        using var output = entry.Open();
+                        CopyExactBytes(input, output, snapshotLength, file);
+                        writtenSnapshotFiles!.Add(relativeInsideRoot);
+                        continue;
+                    }
+
+                    if (relativeInsideRoot.StartsWith("db/", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                }
+
+                using (var input = new FileStream(file, FileMode.Open, FileAccess.Read, shareMode))
+                {
+                    long expectedLength = input.Length;
+                    CheckLimits(name, expectedLength);
+                    var entry = archive.CreateEntry(name, CompressionLevel.Fastest);
+                    using var output = entry.Open();
+                    input.CopyTo(output); // Any required-file failure aborts the entire candidate.
+                    if (input.Position != expectedLength) throw new IOException($"World file changed while being backed up: {file}");
+                }
             }
         }
+
+        if (snapshotFileLengths != null && writtenSnapshotFiles!.Count != snapshotFileLengths.Count)
+        {
+            string missing = string.Join(", ", snapshotFileLengths.Keys.Where(k => !writtenSnapshotFiles.Contains(k)));
+            throw new FileNotFoundException($"Bedrock snapshot file(s) missing from disk: {missing}");
+        }
+
         progress?.Report(100);
+    }
+
+    private static void CopyExactBytes(Stream input, Stream output, long expectedLength, string filePath)
+    {
+        byte[] buffer = new byte[81920];
+        long remaining = expectedLength;
+        while (remaining > 0)
+        {
+            int toRead = (int)Math.Min(buffer.Length, remaining);
+            int read = input.Read(buffer, 0, toRead);
+            if (read <= 0)
+            {
+                throw new IOException($"Snapshot file ended before expected {expectedLength} bytes: {filePath}");
+            }
+
+            output.Write(buffer, 0, read);
+            remaining -= read;
+        }
     }
 
     public async Task RestoreBackupAsync(InstanceMetadata metadata, string backupZipPath, string serverDir, Action<string>? onProgress = null, IProgress<double>? progress = null)
@@ -606,11 +1005,17 @@ public class BackupService
         return false;
     }
 
-    private void PruneOldBackups(string backupDirectory, int maxToKeep, Guid instanceId)
+    private void PruneOldBackups(
+        string backupDirectory,
+        int maxToKeep,
+        Guid instanceId,
+        IReadOnlySet<string>? excludedFileNames = null)
     {
         var files = new DirectoryInfo(backupDirectory)
             .GetFiles($"world-{instanceId:N}-*.zip")
-            .OrderByDescending(f => f.CreationTime)
+            .Where(f => excludedFileNames == null || !excludedFileNames.Contains(f.Name))
+            .OrderByDescending(f => f.CreationTimeUtc)
+            .ThenByDescending(f => f.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
         for (int i = maxToKeep; i < files.Count; i++)

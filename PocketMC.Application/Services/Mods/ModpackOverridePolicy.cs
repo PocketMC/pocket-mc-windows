@@ -16,67 +16,12 @@ public sealed record ModpackSkippedOverride(string Path, string Reason);
 
 public static class ModpackOverridePolicy
 {
-    private static readonly HashSet<string> AllowedRootDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "config",
-        "defaultconfigs",
-        "kubejs",
-        "scripts",
-        "datapacks",
-        "resourcepacks",
-        "shaderpacks",
-        "mods"
-    };
-
-    private static readonly HashSet<string> BlockedRootDirectories = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "libraries",
-        "runtime",
-        "runtimes",
-        "tunnel",
-        "backups",
-        ".pocketmc-updates"
-    };
-
-    private static readonly HashSet<string> BlockedFileNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "server.jar",
-        "installer.jar",
-        "forge-installer.jar",
-        "PocketMine-MP.phar",
-        "bedrock_server.exe",
-        ".pocket-mc.json",
-        "addon_manifest.json",
-        "server.properties",
-        "eula.txt",
-        "ops.json",
-        "whitelist.json",
-        "allowlist.json",
-        "permissions.json"
-    };
-
-    private static readonly HashSet<string> BlockedExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".exe",
-        ".dll",
-        ".bat",
-        ".cmd",
-        ".ps1",
-        ".sh"
-    };
-
-    private static readonly HashSet<string> AllowedModsExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".jar"
-    };
-
-    private static readonly HashSet<string> AllowedScriptsExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".zs",
-        ".js",
-        ".json"
-    };
-
+    // Modpack overrides may replace instance files (including server.properties, ops.json,
+    // executables, etc.) — this is intentional per user request. The only protection that
+    // remains is that an override path must not escape the instance folder (no traversal,
+    // no rooted paths). The former allow/block root, file-name and extension lists were
+    // unused and have been removed so they don't mislead future maintainers into thinking
+    // those filters are active.
     public static bool TryValidate(string relativePath, out string normalizedPath, out string reason)
     {
         normalizedPath = NormalizePath(relativePath);
@@ -95,7 +40,6 @@ public static class ModpackOverridePolicy
             return false;
         }
 
-        // Bypass all other safety checks per user request!
         return true;
     }
 

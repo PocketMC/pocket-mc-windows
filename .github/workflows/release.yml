@@ -79,7 +79,7 @@ jobs:
           dotnet publish PocketMC.Desktop/PocketMC.Desktop.csproj `
             -c Release `
             -r $env:RUNTIME `
-            --self-contained false `
+            --self-contained true `
             --no-restore `
             -p:Version=${{ steps.config.outputs.version }} `
             -o publish
@@ -105,7 +105,6 @@ jobs:
           --icon "PocketMC.Desktop/icon.ico"
           --packDir publish
           --mainExe "${{ steps.config.outputs.app_name }}.exe"
-          --framework net8.0,net8.0-aspnetcore
           --runtime ${{ env.RUNTIME }}
           --outputDir Releases
 

@@ -163,7 +163,17 @@ public sealed class SettingsBackupServiceTests
             WindowBackdrop = "FakeMica",
             CustomAccentColor = "#008B00",
             CurseForgeApiKey = "secret-cf",
-            EnableDiscordRpc = true
+            EnableDiscordRpc = true,
+            EnableServerRebootNotifications = false,
+            Language = "zh-CN",
+            UseDownloadMirrors = true,
+            CustomDownloadMirror = "https://mirror.example.com/{url}",
+            DownloadThreads = 12,
+            DownloadConcurrency = 5,
+            UiScaling = 125,
+            WallpaperBlurRadius = 48.5,
+            WallpaperTintOpacity = 0.55,
+            OllamaMode = "Cloud"
         };
 
         var categories = new SettingsBackupCategories();
@@ -174,8 +184,25 @@ public sealed class SettingsBackupServiceTests
         Assert.Equal("1.0.0", deserialized.AppVersion);
         Assert.NotNull(deserialized.Appearance);
         Assert.Equal("#008B00", deserialized.Appearance.CustomAccentColor);
+        Assert.Equal(125, deserialized.Appearance.UiScaling);
+        Assert.Equal(48.5, deserialized.Appearance.WallpaperBlurRadius);
+        Assert.Equal(0.55, deserialized.Appearance.WallpaperTintOpacity);
         Assert.NotNull(deserialized.StoragePaths);
         Assert.Equal(@"C:\PocketMC", deserialized.StoragePaths.AppRootPath);
+        Assert.NotNull(deserialized.Notifications);
+        Assert.False(deserialized.Notifications.EnableServerRebootNotifications);
+
+        var restored = _service.RestoreFromPackage(new AppSettings(), deserialized, new SettingsBackupCategories());
+        Assert.False(restored.EnableServerRebootNotifications);
+        Assert.Equal("zh-CN", restored.Language);
+        Assert.True(restored.UseDownloadMirrors);
+        Assert.Equal("https://mirror.example.com/{url}", restored.CustomDownloadMirror);
+        Assert.Equal(12, restored.DownloadThreads);
+        Assert.Equal(5, restored.DownloadConcurrency);
+        Assert.Equal(125, restored.UiScaling);
+        Assert.Equal(48.5, restored.WallpaperBlurRadius);
+        Assert.Equal(0.55, restored.WallpaperTintOpacity);
+        Assert.Equal("Cloud", restored.OllamaMode);
     }
 
     [Fact]
@@ -205,7 +232,11 @@ public sealed class SettingsBackupServiceTests
                 HasCompletedFirstLaunch = true,
                 HasMigratedToGreenWallpaperBlurTheme = true,
                 HasMigratedToDefaultImageWallpaper = true,
-                WindowBackdrop = "Current"
+                WindowBackdrop = "Current",
+                UiScaling = 125,
+                WallpaperBlurRadius = 42.0,
+                WallpaperTintOpacity = 0.6,
+                OllamaMode = "Cloud"
             });
 
             const string legacyBackup = """
@@ -241,6 +272,10 @@ public sealed class SettingsBackupServiceTests
             Assert.True(reloaded.HasMigratedToDefaultImageWallpaper);
             Assert.Equal("legacy-backup-api-key", reloaded.AiApiKeys["Gemini"]);
             Assert.Equal(@"D:\PocketMC\Instances", reloaded.AppRootPath);
+            Assert.Equal(125, reloaded.UiScaling);
+            Assert.Equal(42.0, reloaded.WallpaperBlurRadius);
+            Assert.Equal(0.6, reloaded.WallpaperTintOpacity);
+            Assert.Equal("Cloud", reloaded.OllamaMode);
 
             JsonObject persisted = JsonNode.Parse(File.ReadAllText(settingsPath))!.AsObject();
             Assert.Equal(SettingsDocumentCodec.CurrentFormatVersion, persisted[SettingsDocumentCodec.FormatVersionProperty]!.GetValue<int>());

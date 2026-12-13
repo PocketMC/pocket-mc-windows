@@ -35,6 +35,7 @@ namespace PocketMC.Infrastructure.Marketplace
         public string? MinecraftVersion { get; set; }
         public string? Loader { get; set; }
         public string? DownloadUrl { get; set; }
+        public string? VersionName { get; set; }
     }
 
     public class AddonManifest
@@ -44,13 +45,15 @@ namespace PocketMC.Infrastructure.Marketplace
 
     public class AddonManifestService
     {
-        private const string ManifestFileName = "addon_manifest.json";
+        private readonly string ManifestFileName;
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
         private readonly ILogger<AddonManifestService> _logger;
 
-        public AddonManifestService(ILogger<AddonManifestService>? logger = null)
+        /// <param name="manifestFileName">Data packs use their own file so the add-on sync, which prunes entries missing from the mods folder, never touches them.</param>
+        public AddonManifestService(ILogger<AddonManifestService>? logger = null, string manifestFileName = "addon_manifest.json")
         {
             _logger = logger ?? NullLogger<AddonManifestService>.Instance;
+            ManifestFileName = manifestFileName;
         }
 
         private SemaphoreSlim GetLock(string serverDir)
@@ -99,8 +102,29 @@ namespace PocketMC.Infrastructure.Marketplace
         public async Task SaveManifestAsync(string serverDir, AddonManifest manifest)
         {
             string path = Path.Combine(serverDir, ManifestFileName);
+
+            // An unreadable manifest must never be replaced by the empty one a failed load produced.
+            if (File.Exists(path) && !IsManifestReadable(path))
+            {
+                throw new InvalidOperationException(
+                    $"The add-on manifest at '{path}' could not be parsed; refusing to overwrite it.");
+            }
+
             string json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true });
             await FileUtils.AtomicWriteAllTextAsync(path, json);
+        }
+
+        private static bool IsManifestReadable(string path)
+        {
+            try
+            {
+                string json = File.ReadAllText(path);
+                return JsonSerializer.Deserialize<AddonManifest>(json) != null;
+            }
+            catch (Exception)
+            {
+                return false;
+            }
         }
 
         public async Task RegisterInstallAsync(string serverDir, string provider, string projectId, string versionId, string fileName)
@@ -124,7 +148,8 @@ namespace PocketMC.Infrastructure.Marketplace
             string? minecraftVersion = null,
             string? loader = null,
             string? downloadUrl = null,
-            string? projectSlug = null)
+            string? projectSlug = null,
+            string? versionName = null)
         {
             var sem = GetLock(serverDir);
             await sem.WaitAsync();
@@ -158,6 +183,7 @@ namespace PocketMC.Infrastructure.Marketplace
                 minecraftVersion ??= existing?.MinecraftVersion;
                 loader ??= existing?.Loader;
                 downloadUrl ??= existing?.DownloadUrl;
+                versionName ??= existing?.VersionName;
 
                 // Remove any existing entry for this project to avoid duplicates (effectively an "update")
                 manifest.Entries.RemoveAll(e =>
@@ -185,7 +211,8 @@ namespace PocketMC.Infrastructure.Marketplace
                     FileHashType = fileHashType,
                     MinecraftVersion = minecraftVersion,
                     Loader = loader,
-                    DownloadUrl = downloadUrl
+                    DownloadUrl = downloadUrl,
+                    VersionName = versionName
                 });
 
                 await SaveManifestAsync(serverDir, manifest);
@@ -270,10 +297,8 @@ namespace PocketMC.Infrastructure.Marketplace
 
             if (entry == null) return false;
 
-            // Verify file still exists on disk
-            string? filePath = ResolveAddonFilePath(serverDir, compat.PrimaryAddonSubDir, entry.FileName);
-
-            if (filePath == null || !File.Exists(filePath))
+            // Verify file still exists on disk (active or disabled across supported addon folders)
+            if (!DoesAddonExistOnDisk(serverDir, compat, entry.FileName))
             {
                 // Auto-cleanup stale manifest entry
                 await UnregisterAsync(serverDir, entry.Provider, entry.ProjectId);
@@ -291,52 +316,53 @@ namespace PocketMC.Infrastructure.Marketplace
             var entriesToRemove = new List<AddonManifestEntry>();
             foreach (var entry in manifest.Entries)
             {
-                string subDir = compat.PrimaryAddonSubDir;
-
-                string? filePath = ResolveAddonFilePath(serverDir, subDir, entry.FileName);
-                if (filePath == null || !File.Exists(filePath))
+                if (!DoesAddonExistOnDisk(serverDir, compat, entry.FileName))
                 {
                     entriesToRemove.Add(entry);
                 }
             }
 
-            // 2. Identify untracked files
-            string targetDir = Path.Combine(serverDir, compat.PrimaryAddonSubDir);
-            var untrackedFiles = new List<string>();
-
-            if (Directory.Exists(targetDir))
+            // 2. Identify untracked files across all supported addon directories (e.g. mods/ and plugins/ on Mohist)
+            var untrackedFiles = new List<(string FilePath, string SubDir)>();
+            string[] extensions = compat.Family switch
             {
-                string[] extensions = compat.Family switch
-                {
-                    EngineFamily.Bedrock => new[] { "*.mcpack", "*.mcaddon" },
-                    EngineFamily.Pocketmine => new[] { "*.phar" },
-                    _ => new[] { "*.jar" }
-                };
+                EngineFamily.Bedrock => new[] { "*.mcpack", "*.mcaddon" },
+                EngineFamily.Pocketmine => new[] { "*.phar" },
+                _ => new[] { "*.jar" }
+            };
 
-                var files = new List<string>();
+            foreach (string subDir in GetAddonSearchDirectories(compat))
+            {
+                string targetDir = Path.Combine(serverDir, subDir);
+                if (!Directory.Exists(targetDir)) continue;
+
                 foreach (var ext in extensions)
                 {
-                    files.AddRange(Directory.GetFiles(targetDir, ext));
+                    foreach (var file in Directory.GetFiles(targetDir, ext))
+                    {
+                        if (!manifest.Entries.Any(e => e.FileName.Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase)))
+                        {
+                            untrackedFiles.Add((file, subDir));
+                        }
+                    }
                 }
-
-                untrackedFiles = files.Where(f => !manifest.Entries.Any(e => e.FileName == Path.GetFileName(f))).ToList();
             }
 
             var newEntries = new List<AddonManifestEntry>();
 
             if (untrackedFiles.Count > 0)
             {
-                var hashToLocalPath = new Dictionary<string, string>();
-                foreach (var file in untrackedFiles)
+                var hashToLocalPath = new Dictionary<string, (string FilePath, string SubDir)>();
+                foreach (var item in untrackedFiles)
                 {
                     try
                     {
-                        string hash = await CalculateSha1Async(file);
-                        hashToLocalPath[hash] = file;
+                        string hash = await CalculateSha1Async(item.FilePath);
+                        hashToLocalPath[hash] = item;
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogDebug(ex, "Skipping unreadable add-on file {FilePath} while syncing manifest.", file);
+                        _logger.LogDebug(ex, "Skipping unreadable add-on file {FilePath} while syncing manifest.", item.FilePath);
                     }
                 }
 
@@ -348,8 +374,9 @@ namespace PocketMC.Infrastructure.Marketplace
                     {
                         var hash = kvp.Key;
                         var version = kvp.Value;
-                        if (hashToLocalPath.TryGetValue(hash, out string? localPath))
+                        if (hashToLocalPath.TryGetValue(hash, out var localItem))
                         {
+                            string localPath = localItem.FilePath;
                             var projectInfo = await modrinth.GetProjectInfoAsync(version.ProjectId).ConfigureAwait(false);
                             var file = version.Files.FirstOrDefault(f => f.Hashes.ContainsValue(hash)) ??
                                        version.Files.FirstOrDefault(f => f.IsPrimary) ??
@@ -362,6 +389,10 @@ namespace PocketMC.Infrastructure.Marketplace
                                 fileHash = hash;
                                 fileHashType = file.Hashes.FirstOrDefault(h => h.Value.Equals(hash, StringComparison.OrdinalIgnoreCase)).Key ?? "sha1";
                             }
+
+                            string defaultLoader = localItem.SubDir.Equals("plugins", StringComparison.OrdinalIgnoreCase)
+                                ? "spigot"
+                                : compat.LoaderName;
 
                             return new AddonManifestEntry
                             {
@@ -378,7 +409,7 @@ namespace PocketMC.Infrastructure.Marketplace
                                 FileHash = fileHash,
                                 FileHashType = fileHashType,
                                 MinecraftVersion = version.GameVersions.FirstOrDefault(),
-                                Loader = version.Loaders.FirstOrDefault() ?? compat.LoaderName,
+                                Loader = version.Loaders.FirstOrDefault() ?? defaultLoader,
                                 DownloadUrl = file?.Url
                             };
                         }
@@ -440,6 +471,47 @@ namespace PocketMC.Infrastructure.Marketplace
             var sb = new StringBuilder();
             foreach (var b in hashBytes) sb.Append(b.ToString("x2"));
             return sb.ToString();
+        }
+
+        private static IReadOnlyList<string> GetAddonSearchDirectories(EngineCompatibility compat)
+        {
+            var dirs = new List<string>();
+            if (!string.IsNullOrWhiteSpace(compat.PrimaryAddonSubDir))
+            {
+                dirs.Add(compat.PrimaryAddonSubDir);
+            }
+            if (compat.SupportsMods && !dirs.Contains("mods", StringComparer.OrdinalIgnoreCase))
+            {
+                dirs.Add("mods");
+            }
+            if (compat.SupportsPlugins && !dirs.Contains("plugins", StringComparer.OrdinalIgnoreCase))
+            {
+                dirs.Add("plugins");
+            }
+            return dirs;
+        }
+
+        private static bool DoesAddonExistOnDisk(string serverDir, EngineCompatibility compat, string fileName)
+        {
+            foreach (string subDir in GetAddonSearchDirectories(compat))
+            {
+                string? activePath = ResolveAddonFilePath(serverDir, subDir, fileName);
+                if (activePath != null && File.Exists(activePath))
+                {
+                    return true;
+                }
+
+                string disabledName = fileName.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)
+                    ? $"{fileName}.disabled-by-pocketmc"
+                    : fileName;
+                string? disabledPath = ResolveAddonFilePath(serverDir, Path.Combine(subDir, ".disabled"), disabledName);
+                if (disabledPath != null && File.Exists(disabledPath))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static string? ResolveAddonFilePath(string serverDir, string subDir, string fileName)

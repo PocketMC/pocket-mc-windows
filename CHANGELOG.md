@@ -4,6 +4,8 @@ This changelog is organized from newest to oldest and rewritten from release-to-
 
 ## Diff Analysis Summary
 
+- `v1.9.10...v1.9.11`: Adds the Modrinth/CurseForge Data Pack & Resource Pack browser and local SHA-1 import manager, upgrades Playit to `v2.1.0` (`playitd`) with hardened atomic updates and custom tunnel controls, implements live Bedrock hot backups and RCON-less Java console live backups with manual retention exemptions, introduces console command autocomplete, UI scaling (`75%–200%`), dashboard server hiding, chunked remote file uploads, updated AI provider catalogs, Windows 11 accent/theme synchronization, multi-language News + complete `zh-CN` localization, hardened download/mirror validation, critical server configuration fixes, and self-contained Velopack + WinGet release packaging.
+
 - `v1.9.9...v1.9.10`: Adds in-app remote News, expands local Ollama model management, checks and repairs incompatible Playit runtimes, migrates settings to a structured format while retaining legacy compatibility, and fixes maximized-window restoration.
 
 - `v1.9.8...v1.9.9`: Focuses on scheduled server reboot automation with in-game warnings, built-in Ollama local and cloud model manager with progress tracking, persistent AI session summaries, seamless detail page navigation resumption, add-on card three-dot context menus, Playit v1.0.10 agent upgrade with dedicated binary console, customizable Discord Rich Presence with live preview, wallpaper theme blur and dimming controls, process concurrency and file locking stabilization, window geometry remembrance, and centralized configuration architecture.
@@ -22,6 +24,82 @@ This changelog is organized from newest to oldest and rewritten from release-to-
 - `v1.6.2...v1.6.9`: 53 commits focused on player management, server settings profiles, Bedrock/PocketMine parity, add-on update workflows, runtime download gating, console intelligence, Playit agent stability, and production workflow cleanup.
 - `v1.4.0...v1.5.4`: 120 commits focused on NeoForge support, marketplace dependency resolution, port reliability, cross-play networking, automated Playit setup, Java runtime lifecycle management, and release infrastructure.
 - `v1.0.0...v1.4.0`: 39 commits focused on turning the early desktop shell into a broader multi-protocol server manager with Bedrock, PocketMine, diagnostics, graceful lifecycle handling, Velopack packaging, and stronger infrastructure.
+
+---
+
+## v1.9.11 - Data/Resource Pack Manager, Playit v2.1.0, Live Backups, Theme Sync & Hardening
+
+### Summary
+
+v1.9.11 delivers a major feature, security, and reliability milestone across `pocket-mc-windows`: it introduces a full Data Pack and Resource Pack browser/manager with SHA-1 local archive import, upgrades the Playit agent to `v2.1.0` (`playitd`) with isolated IPC sockets and atomic updates, adds live hot backups for Bedrock Dedicated Server and console-synced Java servers alongside manual backup retention exemptions, updates all AI provider catalogs, fixes Windows 11 accent/theming synchronization, adds console command autocomplete, UI scaling, dashboard server hiding, chunked remote uploads, full `zh-CN` localization, hardened verified downloads, critical `server.properties` fixes, and self-contained Velopack + WinGet release automation.
+
+### Diff Basis
+
+Compared the `v1.9.10` tag (`c5e0c41`) against `dev` (`4f75886`) plus final release-readiness hardening fixes (124+ commits, 330 changed files across Domain, Application, Infrastructure, RemoteControl, Desktop, and CI/CD workflows).
+
+### Added
+
+- **Data Pack & Resource Pack Browser and Manager (`#97`, `#117`)**
+  - Added Modrinth and CurseForge browsing and installation for Java Data Packs (installed under `<world>/datapacks` and tracked in a dedicated manifest with world-aware enable/disable toggling and update checks).
+  - Added Java Server Resource Pack management (`resource-pack`, `resource-pack-sha1`, `require-resource-pack` toggle, custom URL support, and marketplace update checking).
+  - Added local `.zip` import pipeline with nested `pack.mcmeta` checks, `data/` vs `assets/` pack-type detection, ZIP integrity checks, SHA-1 Modrinth identification, engine-aware dependency resolution (`DependencyConfirmationWindow`), and overwrite prompts.
+  - Added Server Type filtering to marketplace compatibility searches and unified in-place add-on/pack toggles without reloading settings pages.
+- **Console Command Autocomplete & Dashboard Controls**
+  - Added `CommandAutocompleteService` providing engine-aware command and argument suggestions for Vanilla, Paper/Spigot, Bedrock Dedicated Server, and PocketMine-MP.
+  - Added dashboard server hiding (`Hide Instance` / `Unhide Instance`) and a `Show All (N hidden)` toggle bar.
+  - Added configurable UI Scaling (`75%–200%`) in App Settings Appearance tab and reorganized App Settings into Essentials, Connections, and Maintenance sections.
+  - Added `EnableServerRebootNotifications` toggle in App Settings.
+- **Custom Playit Tunnel & Bedrock RakNet Transport**
+  - Added per-instance `AutoCreatePlayitTunnel` toggle and optional `CustomTunnelAddress` override in New Server creation and Server Settings.
+  - Added RakNet transport option for Bedrock Playit tunnels.
+- **Automated Backup Retention Controls & Live Backups**
+  - Added per-instance `EnableAutomatedBackupRetention` master toggle (preserving saved interval/keep-limit settings while disabling scheduling, pruning, and overdue warnings) and `ExcludeManualBackupsFromKeepLimit` toggle (exempting manual backups from deletion and keep-limit counts).
+  - Implemented live Bedrock Dedicated Server hot backups (`save hold` / `save query` / `save resume`) with snapshot byte-length clamping and `level-name` traversal validation.
+  - Added console stdin live backup sync (`save-off` / `save-all flush` / `save-on`) fallback for running Java servers without RCON configured.
+- **Remote Control & Multi-Language News**
+  - Added chunked file uploads in the Remote Control web dashboard and enforced multi-user permissions (`#110`).
+  - Added multi-language remote News authoring with automatic language fallback and mirror failover.
+- **WinGet & Self-Contained Packaging (`#115`)**
+  - Added automated WinGet submission (`wingetcreate`) to the release pipeline.
+  - Switched Velopack Release builds to `--self-contained true` multi-DLL packaging so users no longer need separate .NET 8 Desktop / ASP.NET Core runtime downloads.
+
+### Changed
+
+- **Playit Agent Upgrade to `v2.1.0`**
+  - Upgraded `PlayitRuntimeManifest` from `v1.0.10` to `v2.1.0` (`playitd-windows-x86_64-signed.exe`) with pinned SHA-256 verification, `--socket-path \\.\pipe\pocketmc-playit-<pid>` IPC isolation, and verified `v2.1.0` STDERR log/invalid-secret detection.
+  - Hardened replacement with `CheckingRuntime`/`UpdatingRuntime` startup race guards, serialized download claims, read-only attribute clearing, transient handle-lock retries around `File.Replace`, and automatic rollback on verification failure.
+- **AI Provider Catalogs & API Handling**
+  - Updated models and defaults across Google Gemini (`gemini-3.8-flash`, `gemini-4-*`), OpenAI (`gpt-6-luna`, `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-5.6-*`, using `max_completion_tokens` and omitting `temperature` for GPT-5/6), Anthropic Claude (`claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2`), Mistral AI (`mistral-large-latest`, `devstral-latest`), Groq (`openai/gpt-oss-20b`, `qwen/qwen3.8-27b`), and Ollama local/cloud catalogs.
+  - Updated Gemini and Claude response extractors to skip `thought: true` and `type: "thinking"` blocks when extracting final answers.
+- **Modrinth Modpacks & Telemetry**
+  - Allowed importing Modrinth `.mrpack` modpacks that are mostly client-side (`#116`).
+  - Updated primary telemetry proxy routing (`pocket-mc-proxy`) and first-run install/country reporting.
+
+### Fixed
+
+- **Windows 11 Accent Theming & Live OS Sync**
+  - Fixed `AccentColorService` to resolve native Windows 11 `AccentPalette` swatches (`AccentLight2` in Dark mode, `Accent`/`AccentDark1` in Light mode) instead of dark raw DWM colorization colors.
+  - Synchronized all WPF-UI accent `Color` and frozen `SolidColorBrush` tokens (`AccentButtonBackground`, `TextOnAccentFillColorPrimaryBrush`, `ToggleSwitch*`, `SliderThumb*`, `CheckBoxCheck*`, `NavigationViewSelectionIndicatorForeground`) using WCAG contrast foregrounds.
+  - Fixed DWM Light/Dark border attributes on `MainWindow` and dialogs, updated titlebar badge contrast for Light mode, and hooked `WM_DWMCOLORIZATIONCOLORCHANGED` and `WM_SETTINGCHANGE` for instant accent and wallpaper updates.
+- **Minecraft Server Configuration & Creation Rules**
+  - Fixed `online-mode` defaulting to `false` when absent from `server.properties`; newly created and loaded servers now default `online-mode` to `true`.
+  - Fixed `NewInstancePage` writing localized UI text or malformed `level-type` values into `server.properties`; selections now use invariant `Tag` values mapped accurately per engine and Minecraft version (`DEFAULT`/`FLAT` for Bedrock/PocketMine, `minecraft:normal`/`minecraft:large_biomes` for Java `>= 1.19`, legacy names for `< 1.19`).
+  - Fixed PocketMine-MP whitelist saving (`white-list` instead of Bedrock's `allow-list`) and prevented writing BDS-only `server-portv6` into PocketMine `server.properties`.
+  - Fixed raw `server.properties` saves clobbering GUI/metadata edits (`SaveMetadataOnly`) and fixed `pvp`/`allow-nether` case flipping, port validation, and malformed property escapes.
+  - Stopped Forge `1.20.5+` Geyser provisioning from downloading incompatible NeoForge mod jars into Forge `mods/`.
+- **Settings, Metadata & Security Hardening**
+  - Fixed settings resetting on app restart, guarded remote `pocketmc.yml` URLs against scheme bypass, and added missing `AppSettings` fields (`Language`, `UiScaling`, `WallpaperBlurRadius`, `WallpaperTintOpacity`, `OllamaMode`, download mirror/thread settings) to `SettingsBackupService` export/restore.
+  - Separated mutable runtime/UI state on `InstanceMetadata` (`Clone()`, `ClearRuntimeState()`, `ClearLocalUiState()`) so exports and imports never leak `LastScheduledRebootTime`, `SimpleVoiceChat*` tunnel state, `PinnedAt`, or `IsHidden`.
+  - Contained add-on uninstall path traversal, blocked no-auth public Remote Control tunnels while permitting LAN host startup with clear warning banners, guarded remote file writes, fixed scheduled reboots cancelling themselves during stop, and eliminated shutdown hangs and UI-thread stalls.
+  - Fixed CurseForge hash lookups and verified CurseForge modpack files, Floodgate digests, PocketMine PHAR digests, and Forge/NeoForge installer digests.
+- **Download Pipeline & Runtime Provisioning**
+  - Serialized concurrent downloads targeting the same file, validated HTTP digests and `ETag`/`Last-Modified` validators across ranged segments/resumes, bounded mirror fallback loops, refused plaintext `http://` mirrors, staged Bedrock BDS/pack and PHP runtime swaps atomically, and fixed Forge `win_args.txt` selection and exit-code handling.
+- **Full-App Localization (`zh-CN`)**
+  - Localized modal dialogs, `InfoBar` banners, progress dialogs, file pickers, and ViewModel status labels across `PocketMC.Desktop`, and synced `zh-CN.json` to 2,047 entries with zero missing keys or placeholder mismatches.
+
+### Tests
+
+- Expanded unit and integration test suites across Domain, Application, Infrastructure, RemoteControl, and Desktop (**1,460 tests passing in Release**: 108 Domain, 148 Application, 73 RemoteControl, 732 Infrastructure, 399 Desktop).
 
 ---
 

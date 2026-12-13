@@ -18,6 +18,8 @@ namespace PocketMC.Domain.Models
         public int ScheduledRebootIntervalHours { get; set; } = 24;
         public bool ScheduledRebootWarning { get; set; } = true;
         public int ScheduledRebootWarningSeconds { get; set; } = 60;
+        public bool EnableAutomatedBackupRetention { get; set; } = true;
+        public bool ExcludeManualBackupsFromKeepLimit { get; set; } = false;
         public int BackupIntervalHours { get; set; } = 0;
         public int MaxBackupsToKeep { get; set; } = 10;
 
@@ -29,7 +31,7 @@ namespace PocketMC.Domain.Models
         public string ServerPortV6 { get; set; } = "19133";
         public string ServerIp { get; set; } = "";
         public string LevelType { get; set; } = "minecraft:normal";
-        public bool OnlineMode { get; set; }
+        public bool OnlineMode { get; set; } = true;
         public bool Pvp { get; set; } = true;
         public bool WhiteList { get; set; }
         public string Gamemode { get; set; } = "survival";

@@ -995,6 +995,125 @@ namespace PocketMC.Desktop.Tests.Features.Settings
             vm.OpenFolderCommand.Execute(plugin.Path);
             Assert.Equal(sourcePluginDir, openedFolder);
         }
+
+        [Fact]
+        public async Task ToggleModActiveCommand_UpdatesSingleModInPlace_WithoutCollectionResetOrIsLoadingFlash()
+        {
+            CreateDummyJar("mods/alpha.jar", """{"id":"alpha","name":"Alpha Mod","version":"1.0.0"}""");
+            CreateDummyJar("mods/beta.jar", """{"id":"beta","name":"Beta Mod","version":"1.0.0"}""");
+
+            var metadata = new InstanceMetadata { ServerType = "Fabric", MinecraftVersion = "1.21.1" };
+            var vm = new SettingsAddonsVM(metadata, _tempDir, null!, _dialogService, null!, _serviceProvider, () => false, () => { });
+            vm.LoadAddonsSync();
+
+            Assert.Equal(2, vm.Mods.Count);
+            var alpha = vm.Mods.First(m => m.FileName == "alpha.jar");
+            var beta = vm.Mods.First(m => m.FileName == "beta.jar");
+
+            var modCollectionChanges = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+            vm.Mods.CollectionChanged += (_, e) => modCollectionChanges.Add(e.Action);
+            bool sawIsLoadingTrue = false;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(SettingsAddonsVM.IsLoading) && vm.IsLoading)
+                    sawIsLoadingTrue = true;
+            };
+
+            // Disable Alpha directly through ToggleModActiveCommand (no LoadAddonsSync needed)
+            vm.ToggleModActiveCommand.Execute(alpha);
+            await WaitUntilAsync(() => alpha.IsDisabled);
+
+            Assert.False(sawIsLoadingTrue);
+            Assert.Empty(modCollectionChanges);
+            Assert.Same(alpha, vm.Mods.First(m => m.FileName == "alpha.jar"));
+            Assert.Same(beta, vm.Mods.First(m => m.FileName == "beta.jar"));
+            Assert.False(alpha.IsEnabled);
+            Assert.True(beta.IsEnabled);
+            Assert.True(File.Exists(alpha.Path));
+            Assert.Contains(".disabled", alpha.Path, StringComparison.OrdinalIgnoreCase);
+
+            // Re-enable Alpha consecutively via command without reloading collection
+            vm.ToggleModActiveCommand.Execute(alpha);
+            await WaitUntilAsync(() => !alpha.IsDisabled);
+
+            Assert.False(sawIsLoadingTrue);
+            Assert.Empty(modCollectionChanges);
+            Assert.True(alpha.IsEnabled);
+            Assert.True(File.Exists(alpha.Path));
+            Assert.DoesNotContain(".disabled", alpha.Path, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public async Task ToggleBedrockPackCommand_UpdatesInPlaceWithoutMovingSiblingContainers()
+        {
+            string worldsDir = Path.Combine(_tempDir, "worlds", "Bedrock level");
+            string bp1Dir = Path.Combine(_tempDir, "behavior_packs", "bp1");
+            string bp2Dir = Path.Combine(_tempDir, "behavior_packs", "bp2");
+            string rp1Dir = Path.Combine(_tempDir, "resource_packs", "rp1");
+            string rp2Dir = Path.Combine(_tempDir, "resource_packs", "rp2");
+            Directory.CreateDirectory(worldsDir);
+            Directory.CreateDirectory(bp1Dir);
+            Directory.CreateDirectory(bp2Dir);
+            Directory.CreateDirectory(rp1Dir);
+            Directory.CreateDirectory(rp2Dir);
+
+            File.WriteAllText(Path.Combine(_tempDir, "server.properties"), "level-name=Bedrock level\n");
+            string bp1Id = "11111111-1111-1111-1111-111111111111";
+            string bp2Id = "22222222-2222-2222-2222-222222222222";
+            string rp1Id = "33333333-3333-3333-3333-333333333333";
+            string rp2Id = "44444444-4444-4444-4444-444444444444";
+
+            File.WriteAllText(Path.Combine(bp1Dir, "manifest.json"), $$"""{"format_version":2,"header":{"name":"BP 1","uuid":"{{bp1Id}}","version":[1,0,0]},"modules":[{"type":"data","uuid":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","version":[1,0,0]}]}""");
+            File.WriteAllText(Path.Combine(bp2Dir, "manifest.json"), $$"""{"format_version":2,"header":{"name":"BP 2","uuid":"{{bp2Id}}","version":[1,0,0]},"modules":[{"type":"data","uuid":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","version":[1,0,0]}]}""");
+            File.WriteAllText(Path.Combine(rp1Dir, "manifest.json"), $$"""{"format_version":2,"header":{"name":"RP 1","uuid":"{{rp1Id}}","version":[1,0,0]},"modules":[{"type":"resources","uuid":"cccccccc-cccc-cccc-cccc-cccccccccccc","version":[1,0,0]}]}""");
+            File.WriteAllText(Path.Combine(rp2Dir, "manifest.json"), $$"""{"format_version":2,"header":{"name":"RP 2","uuid":"{{rp2Id}}","version":[1,0,0]},"modules":[{"type":"resources","uuid":"dddddddd-dddd-dddd-dddd-dddddddddddd","version":[1,0,0]}]}""");
+
+            File.WriteAllText(Path.Combine(worldsDir, "world_behavior_packs.json"), $$"""[{"pack_id":"{{bp1Id}}","version":[1,0,0]},{"pack_id":"{{bp2Id}}","version":[1,0,0]}]""");
+            File.WriteAllText(Path.Combine(worldsDir, "world_resource_packs.json"), $$"""[{"pack_id":"{{rp1Id}}","version":[1,0,0]},{"pack_id":"{{rp2Id}}","version":[1,0,0]}]""");
+
+            var metadata = new InstanceMetadata { ServerType = "Bedrock", MinecraftVersion = "1.21.0" };
+            var vm = new SettingsAddonsVM(metadata, _tempDir, null!, _dialogService, null!, _serviceProvider, () => false, () => { });
+            vm.LoadAddonsSync();
+
+            Assert.Equal(2, vm.BehaviorPacks.Count);
+            Assert.Equal(2, vm.ResourcePacks.Count);
+
+            var bpChanges = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+            var rpChanges = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+            vm.BehaviorPacks.CollectionChanged += (_, e) => bpChanges.Add(e.Action);
+            vm.ResourcePacks.CollectionChanged += (_, e) => rpChanges.Add(e.Action);
+
+            var bp1 = vm.BehaviorPacks.First(p => p.Uuid == bp1Id);
+            var bp2 = vm.BehaviorPacks.First(p => p.Uuid == bp2Id);
+            vm.ToggleBedrockPackCommand.Execute(bp1);
+            await WaitUntilAsync(() => !bp1.IsEnabled);
+
+            Assert.Empty(bpChanges);
+            Assert.False(bp1.IsEnabled);
+            Assert.True(bp2.IsEnabled);
+            Assert.Equal(1, bp2.LoadOrder);
+
+            var rp1 = vm.ResourcePacks.First(p => p.Uuid == rp1Id);
+            var rp2 = vm.ResourcePacks.First(p => p.Uuid == rp2Id);
+            vm.ToggleBedrockPackCommand.Execute(rp1);
+            await WaitUntilAsync(() => !rp1.IsEnabled);
+
+            Assert.Empty(rpChanges);
+            Assert.False(rp1.IsEnabled);
+            Assert.True(rp2.IsEnabled);
+            Assert.Equal(1, rp2.LoadOrder);
+        }
+
+        private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 4000)
+        {
+            var start = Environment.TickCount64;
+            while (!condition())
+            {
+                if (Environment.TickCount64 - start > timeoutMs)
+                    throw new TimeoutException("Timed out waiting for async toggle state update.");
+                await Task.Delay(15);
+            }
+        }
     }
 
     public class TestServiceProvider : IServiceProvider

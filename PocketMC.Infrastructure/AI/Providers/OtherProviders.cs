@@ -12,11 +12,25 @@ public class OpenAiProvider : BaseLlmProvider
 
     protected override (string url, string body, string auth) BuildRequest(string apiKey, string model, string endpoint, string systemPrompt, string userContent)
     {
-        var m = string.IsNullOrWhiteSpace(model) ? "gpt-4o-mini" : model;
+        var m = string.IsNullOrWhiteSpace(model) ? "gpt-6-luna" : model.Trim();
         var url = string.IsNullOrWhiteSpace(endpoint) ? "https://api.openai.com/v1/chat/completions" : endpoint;
-        var body = new { model = m, messages = new object[] { new { role = "system", content = systemPrompt }, new { role = "user", content = userContent } }, temperature = 0.4, max_tokens = 4096 };
+        var messages = new object[]
+        {
+            new { role = "system", content = systemPrompt },
+            new { role = "user", content = userContent }
+        };
+
+        // GPT-5 / GPT-6 / o-series reject legacy `max_tokens` and `temperature` on /v1/chat/completions.
+        object body = IsLegacyOpenAiSamplingModel(m)
+            ? new { model = m, messages, temperature = 0.4, max_tokens = 4096 }
+            : new { model = m, messages, max_completion_tokens = 4096 };
+
         return (url, JsonSerializer.Serialize(body), $"Bearer {apiKey}");
     }
+
+    private static bool IsLegacyOpenAiSamplingModel(string model) =>
+        model.StartsWith("gpt-4", System.StringComparison.OrdinalIgnoreCase) ||
+        model.StartsWith("gpt-3.5", System.StringComparison.OrdinalIgnoreCase);
 
     protected override string ExtractContent(string json)
     {
@@ -32,7 +46,7 @@ public class ClaudeProvider : BaseLlmProvider
 
     protected override (string url, string body, string auth) BuildRequest(string apiKey, string model, string endpoint, string systemPrompt, string userContent)
     {
-        var m = string.IsNullOrWhiteSpace(model) ? "claude-3-5-haiku-latest" : model;
+        var m = string.IsNullOrWhiteSpace(model) ? "claude-haiku-5-5" : model.Trim();
         var url = string.IsNullOrWhiteSpace(endpoint) ? "https://api.anthropic.com/v1/messages" : endpoint;
         var body = new { model = m, max_tokens = 4096, system = systemPrompt, messages = new[] { new { role = "user", content = userContent } } };
         return (url, JsonSerializer.Serialize(body), $"ANTHROPIC_KEY {apiKey}");
@@ -41,7 +55,27 @@ public class ClaudeProvider : BaseLlmProvider
     protected override string ExtractContent(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.GetProperty("content")[0].GetProperty("text").GetString() ?? string.Empty;
+        var content = doc.RootElement.GetProperty("content");
+        string? fallbackText = null;
+        foreach (var block in content.EnumerateArray())
+        {
+            if (!block.TryGetProperty("text", out var textProp) || textProp.ValueKind != JsonValueKind.String)
+                continue;
+
+            var text = textProp.GetString();
+            if (text is null)
+                continue;
+
+            fallbackText ??= text;
+
+            if (!block.TryGetProperty("type", out var typeProp) ||
+                string.Equals(typeProp.GetString(), "text", System.StringComparison.OrdinalIgnoreCase))
+            {
+                return text;
+            }
+        }
+
+        return fallbackText ?? string.Empty;
     }
 }
 
@@ -72,7 +106,7 @@ public class GroqProvider : BaseLlmProvider
 
     protected override (string url, string body, string auth) BuildRequest(string apiKey, string model, string endpoint, string systemPrompt, string userContent)
     {
-        var m = string.IsNullOrWhiteSpace(model) ? "llama-3.3-70b-versatile" : model;
+        var m = string.IsNullOrWhiteSpace(model) ? "openai/gpt-oss-20b" : model;
         var url = string.IsNullOrWhiteSpace(endpoint) ? "https://api.groq.com/openai/v1/chat/completions" : endpoint;
         var body = new { model = m, messages = new object[] { new { role = "system", content = systemPrompt }, new { role = "user", content = userContent } }, temperature = 0.4, max_tokens = 4096 };
         return (url, JsonSerializer.Serialize(body), $"Bearer {apiKey}");

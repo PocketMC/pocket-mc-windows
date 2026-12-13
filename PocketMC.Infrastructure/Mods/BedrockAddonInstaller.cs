@@ -446,13 +446,30 @@ namespace PocketMC.Infrastructure.Mods
                 }
             }
 
-            // Copy pack files to destination
-            if (Directory.Exists(packDestDir))
+            // Stage the new copy beside the destination so a failure cannot leave the pack deleted.
+            string stagingDir = packDestDir + ".staging-" + Guid.NewGuid().ToString("N");
+            string backupDir = packDestDir + ".old-" + Guid.NewGuid().ToString("N");
+            try
             {
-                Directory.Delete(packDestDir, recursive: true);
-            }
+                await Task.Run(() => CopyDirectory(packSourceDir, stagingDir), ct);
 
-            await Task.Run(() => CopyDirectory(packSourceDir, packDestDir), ct);
+                if (Directory.Exists(packDestDir))
+                {
+                    Directory.Move(packDestDir, backupDir);
+                }
+
+                Directory.Move(stagingDir, packDestDir);
+                TryDeleteDirectory(backupDir);
+            }
+            catch
+            {
+                TryDeleteDirectory(stagingDir);
+                if (!Directory.Exists(packDestDir) && Directory.Exists(backupDir))
+                {
+                    try { Directory.Move(backupDir, packDestDir); } catch { }
+                }
+                throw;
+            }
 
             // Register in the active world JSON
             string worldDir = ResolveWorldDirectory(serverDir);
@@ -998,13 +1015,18 @@ namespace PocketMC.Infrastructure.Mods
         {
             foreach (var sub in new[] { BehaviorPacksDir, ResourcePacksDir })
             {
-                string dir = Path.Combine(serverDir, sub, addonPathOrId);
-                if (Directory.Exists(dir))
+                // The addon id is user-supplied; resolve it through PathSafety so
+                // "../"-style ids cannot delete outside the instance folder.
+                string? safePath = PathSafety.ValidateContainedPath(
+                    serverDir, Path.Combine(sub, addonPathOrId));
+                if (safePath == null || !Directory.Exists(safePath))
                 {
-                    await Task.Run(() => Directory.Delete(dir, recursive: true), ct);
-                    _logger.LogInformation("Deleted pack directory {Dir}.", dir);
-                    break;
+                    continue;
                 }
+
+                await Task.Run(() => Directory.Delete(safePath, recursive: true), ct);
+                _logger.LogInformation("Deleted pack directory {Dir}.", safePath);
+                break;
             }
         }
 

@@ -1,5 +1,6 @@
 ﻿using PocketMC.Domain.Models;
 using System;
+using PocketMC.Desktop.Localization;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -24,6 +25,14 @@ namespace PocketMC.Desktop.Features.Marketplace
 
         public Action? OnAllInstallsCompleted { get; set; }
 
+        public string SummaryText
+        {
+            get => TxtSummary.Text;
+            set => TxtSummary.Text = value;
+        }
+
+        public string CompletionItemLabel { get; set; } = "addon(s)";
+
         public bool AnyInstalled { get; private set; }
         public int InstalledCount { get; private set; }
         public int FailedCount { get; private set; }
@@ -31,8 +40,11 @@ namespace PocketMC.Desktop.Features.Marketplace
         public AddonInstallDialogWindow()
         {
             InitializeComponent();
-            var visualService = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<PocketMC.Desktop.Features.Shell.Interfaces.IShellVisualService>(((App)System.Windows.Application.Current).Services);
-            visualService.ApplyThemeToDialog(this);
+            if (System.Windows.Application.Current is App app)
+            {
+                var visualService = Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<PocketMC.Desktop.Features.Shell.Interfaces.IShellVisualService>(app.Services);
+                visualService.ApplyThemeToDialog(this);
+            }
             ItemsList.ItemsSource = _items;
         }
 
@@ -57,7 +69,7 @@ namespace PocketMC.Desktop.Features.Marketplace
 
             _isRunning = true;
             _cts = new CancellationTokenSource();
-            BtnCancel.Content = "Cancel";
+            BtnCancel.Content = L.T("Cancel");
 
             int total = _items.Count;
             int current = 0;
@@ -69,10 +81,10 @@ namespace PocketMC.Desktop.Features.Marketplace
                 if (_cts.Token.IsCancellationRequested) break;
 
                 current++;
-                TxtOverallStatus.Text = $"Installing {current}/{total}: {item.ProjectTitle}...";
+                TxtOverallStatus.Text = L.F("Installing {0}/{1}: {2}...", current, total, item.ProjectTitle);
                 OverallProgressBar.Value = (double)(current - 1) / total * 100;
 
-                item.StatusText = "Downloading...";
+                item.StatusText = L.T("Downloading...");
                 item.StatusForeground = new SolidColorBrush(Color.FromRgb(0x89, 0xB4, 0xFA)); // Blue
                 item.IsDownloading = true;
                 item.ProgressValue = 0;
@@ -84,7 +96,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                     {
                         string downloaded = FormatBytes(dp.BytesRead);
                         string totalStr = FormatBytes(dp.TotalBytes);
-                        item.StatusText = $"Downloading... {downloaded} / {totalStr}";
+                        item.StatusText = L.F("Downloading... {0} / {1}", downloaded, totalStr);
                     }
                 });
 
@@ -93,21 +105,21 @@ namespace PocketMC.Desktop.Features.Marketplace
                     await Task.Run(async () => await InstallAction(item, progress, _cts.Token));
                     item.ProgressValue = 100;
                     item.IsDownloading = false;
-                    item.StatusText = "\u2713 Installed successfully";
+                    item.StatusText = L.T("\u2713 Installed successfully");
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xA6, 0xE3, 0xA1)); // Green
                     succeeded++;
                 }
                 catch (OperationCanceledException)
                 {
                     item.IsDownloading = false;
-                    item.StatusText = "Cancelled";
+                    item.StatusText = L.T("Cancelled");
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xF9, 0xE2, 0xAF)); // Yellow
                     break;
                 }
                 catch (Exception ex)
                 {
                     item.IsDownloading = false;
-                    item.StatusText = $"\u2717 Failed: {ex.Message}";
+                    item.StatusText = L.F("\u2717 Failed: {0}", ex.Message);
                     item.StatusForeground = new SolidColorBrush(Color.FromRgb(0xF3, 0x8B, 0xA8)); // Red
                     failed++;
                 }
@@ -121,7 +133,7 @@ namespace PocketMC.Desktop.Features.Marketplace
 
             if (_cts.Token.IsCancellationRequested)
             {
-                TxtOverallStatus.Text = $"Cancelled. {succeeded} installed, {total - succeeded - failed} skipped.";
+                TxtOverallStatus.Text = L.F("Cancelled. {0} installed, {1} skipped.", succeeded, total - succeeded - failed);
             }
             else if (failed > 0)
             {
@@ -129,11 +141,13 @@ namespace PocketMC.Desktop.Features.Marketplace
             }
             else
             {
-                TxtOverallStatus.Text = $"All {succeeded} addon(s) installed successfully!";
+                TxtOverallStatus.Text = string.Equals(CompletionItemLabel, "addon(s)", StringComparison.Ordinal)
+                    ? L.F("All {0} addon(s) installed successfully!", succeeded)
+                    : L.F("All {0} {1} installed successfully!", succeeded, CompletionItemLabel);
                 TxtOverallStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xA6, 0xE3, 0xA1));
             }
 
-            BtnCancel.Content = "Close";
+            BtnCancel.Content = L.T("Close");
             _isRunning = false;
 
             OnAllInstallsCompleted?.Invoke();

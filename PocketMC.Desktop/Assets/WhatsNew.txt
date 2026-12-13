@@ -1,13 +1,18 @@
-VERSION=1.9.10
+VERSION=1.9.11
 
 [NEW FEATURES]
-Read PocketMC announcements and service notices in the new News page. News syncs in the background, stays cached for offline reading, and can show unread popup notices.
+Browse and install Java Data Packs and Server Resource Packs directly from Modrinth and CurseForge, or import local .zip packs with automatic SHA-1 identification and dependency checks.
+Use the new console command autocomplete for Vanilla, Paper, Spigot, Bedrock, and PocketMine-MP, and hide or show server cards on the Dashboard.
+Configure per-server Playit.gg auto-tunneling or custom public addresses, exempt manual backups from keep limits, and adjust UI Scaling (75%-200%) in App Settings.
+Take live hot backups of running Bedrock Dedicated Servers (save hold/query/resume) and running Java servers via console save sync without requiring manual RCON setup.
 
 [IMPROVEMENTS]
-Manage local Ollama models in separate Installed, Download, and Manual tabs. Pull recommended or custom models with progress and cancellation, and delete local models you no longer use.
-PocketMC checks the Playit agent at startup and before connecting. If the runtime is incompatible, PocketMC attempts a verified repair while keeping your saved agent credentials.
-Existing flat settings and version 1 PocketMC backups are converted to the organized format without resetting saved appearance or credentials.
+Upgraded the embedded Playit agent to v2.1.0 (playitd) with isolated IPC pipes, atomic verified updates, and Bedrock RakNet transport support.
+Updated model lists and defaults across Gemini, OpenAI, Claude, Mistral, Groq, and Ollama, plus added chunked file uploads to the Remote Control dashboard.
+Switched Velopack release builds to bundle the .NET 8 runtime (self-contained) and automated WinGet package updates.
+Completed Simplified Chinese (zh-CN) translations across all pages, dialogs, and status messages.
 
 [FIXES & STABILITY]
-A window saved as maximized now reopens maximized instead of sometimes opening as a large, normal window.
-Updating settings no longer replaces an existing backdrop, accent color, or wallpaper path with migration defaults.
+Fixed Windows 11 accent color and theme synchronization so buttons, toggles, borders, and wallpaper/accent changes match Windows immediately with readable contrast.
+Fixed server creation and settings bugs: online-mode now defaults to true when omitted, PocketMine-MP preserves white-list, and non-English UI languages write valid server.properties values.
+Fixed settings backup/restore parity, separated instance runtime state from exported archives, and hardened download digest verification, Forge/BDS/PHP staging, and Remote Control security.

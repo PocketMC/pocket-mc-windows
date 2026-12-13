@@ -17,6 +17,7 @@ public sealed class RemoteControlCoordinator
     private readonly LocalNetworkAddressService _localNetworkAddressService;
     private readonly Infrastructure.WindowsToastNotificationService? _toastNotificationService;
     private string? _lastNotifiedTunnelUrl;
+    private string? _tunnelBlockedError;
 
     public RemoteControlCoordinator(
         ApplicationState applicationState,
@@ -47,7 +48,7 @@ public sealed class RemoteControlCoordinator
             LocalUrls = _localNetworkAddressService.GetLocalUrls(settings.Port),
             PublicUrl = tunnelStatus.PublicUrl,
             TunnelRunning = tunnelStatus.IsRunning,
-            TunnelError = tunnelStatus.ErrorMessage
+            TunnelError = _tunnelBlockedError ?? tunnelStatus.ErrorMessage
         };
     }
 
@@ -74,6 +75,7 @@ public sealed class RemoteControlCoordinator
     public async Task StopHostAsync(CancellationToken cancellationToken = default)
     {
         _lastNotifiedTunnelUrl = null;
+        _tunnelBlockedError = null;
         _applicationState.Settings.RemoteControl.Enabled = false;
         _settingsManager.Save(_applicationState.Settings);
         await _tunnelManager.StopAsync(cancellationToken);
@@ -93,12 +95,37 @@ public sealed class RemoteControlCoordinator
 
     public async Task<RemoteTunnelStartResult> StartTunnelAsync(CancellationToken cancellationToken = default)
     {
-        if (!_applicationState.Settings.RemoteControl.Enabled)
+        var remoteSettings = _applicationState.Settings.RemoteControl;
+        if (!remoteSettings.Enabled)
         {
             return RemoteTunnelStartResult.Failed("Remote Control is disabled.");
         }
 
+        // Publishing the dashboard over an internet-facing tunnel with authentication disabled
+        // would hand out an unauthenticated remote admin console. Only the public tunnel is
+        // refused in that case - the dashboard host itself is always started:
+        //  - in public access modes it binds to 127.0.0.1 (loopback only, nothing exposed), and
+        //  - it is safe to run while only the (refused) internet tunnel is withheld.
+        // The public tunnel can only ever be started from this one guarded path
+        // (the host itself only queries tunnel status, never starts it), so refusing the tunnel
+        // here is airtight. Note: refusing the HOST too would break LAN/loopback dashboard
+        // access for no-auth public-mode users - the regression this layout prevents.
+        bool publicTunnelWithoutAuth =
+            !remoteSettings.RequireAuthentication &&
+            remoteSettings.AccessMode != RemoteAccessMode.LanOnly;
+
         await _dashboardHost.StartAsync(cancellationToken);
+
+        if (publicTunnelWithoutAuth)
+        {
+            await _tunnelManager.StopAsync(cancellationToken);
+            _tunnelBlockedError =
+                "Can't start public tunnel because password authentication is off. " +
+                "Remote Control is running on LAN only.";
+            return RemoteTunnelStartResult.Failed(_tunnelBlockedError);
+        }
+
+        _tunnelBlockedError = null;
         var result = await _tunnelManager.StartAsync(cancellationToken);
 
         if (result.Success && !string.IsNullOrEmpty(result.PublicUrl))
@@ -177,12 +204,14 @@ public sealed class RemoteControlCoordinator
     public Task StopTunnelAsync(CancellationToken cancellationToken = default)
     {
         _lastNotifiedTunnelUrl = null;
+        _tunnelBlockedError = null;
         return _tunnelManager.StopAsync(cancellationToken);
     }
 
     public async Task StopAllAsync(CancellationToken cancellationToken = default)
     {
         _lastNotifiedTunnelUrl = null;
+        _tunnelBlockedError = null;
         await _tunnelManager.StopAsync(cancellationToken);
         await _dashboardHost.StopAsync(cancellationToken);
     }

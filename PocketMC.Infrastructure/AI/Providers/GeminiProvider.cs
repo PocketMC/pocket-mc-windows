@@ -27,6 +27,26 @@ public class GeminiProvider : BaseLlmProvider
     protected override string ExtractContent(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        return doc.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts")[0].GetProperty("text").GetString() ?? string.Empty;
+        var parts = doc.RootElement.GetProperty("candidates")[0].GetProperty("content").GetProperty("parts");
+        string? fallbackText = null;
+        foreach (var part in parts.EnumerateArray())
+        {
+            if (!part.TryGetProperty("text", out var textProp) || textProp.ValueKind != JsonValueKind.String)
+                continue;
+
+            var text = textProp.GetString();
+            if (text is null)
+                continue;
+
+            fallbackText ??= text;
+
+            if (!part.TryGetProperty("thought", out var thoughtProp) ||
+                thoughtProp.ValueKind != JsonValueKind.True)
+            {
+                return text;
+            }
+        }
+
+        return fallbackText ?? string.Empty;
     }
 }

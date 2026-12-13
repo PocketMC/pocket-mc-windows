@@ -144,6 +144,30 @@ public sealed class ConsoleLogHistoryServiceTests
         Assert.Equal("charlie", result.Lines[^1]);
     }
 
+    [Fact]
+    public void PrepareNewSessionLog_PrunesOldSessionArchivesKeepingOnlyTheNewestOnes()
+    {
+        using var workspace = new ConsoleLogHistoryWorkspace();
+        var service = CreateService();
+
+        // Pre-create more archives than the retention limit.
+        string sessionsDir = Path.Combine(workspace.LogsPath, "sessions");
+        Directory.CreateDirectory(sessionsDir);
+        for (int i = 0; i < ConsoleLogHistoryService.MaxSessionArchives + 5; i++)
+        {
+            string archivePath = Path.Combine(sessionsDir, $"pocketmc-session-2026010{i:D2}-000000.log");
+            File.WriteAllText(archivePath, $"archive {i}");
+        }
+
+        File.WriteAllText(Path.Combine(workspace.LogsPath, ConsoleLogHistoryService.CurrentSessionLogName), "new content");
+        service.PrepareNewSessionLog(workspace.InstancePath, new DateTime(2026, 6, 1, 12, 0, 0, DateTimeKind.Utc));
+
+        int archiveCount = Directory.GetFiles(sessionsDir, "*.log").Length;
+        Assert.True(
+            archiveCount <= ConsoleLogHistoryService.MaxSessionArchives + 1,
+            $"Expected at most {ConsoleLogHistoryService.MaxSessionArchives + 1} archives but found {archiveCount}.");
+    }
+
     private static ConsoleLogHistoryService CreateService()
         => new(NullLogger<ConsoleLogHistoryService>.Instance);
 

@@ -32,6 +32,10 @@ namespace PocketMC.Application.Services.Mods
         public string? ProjectId { get; set; }
         public string? VersionId { get; set; }
         public string? HashSha512 { get; set; }
+        /// <summary>Integrity hash of the file (when the source exposes one), verified on download.</summary>
+        public string? Hash { get; set; }
+        /// <summary>Algorithm for <see cref="Hash"/>: "sha1" | "sha256" | "sha512".</summary>
+        public string? HashType { get; set; }
         public long FileSize { get; set; }
     }
 
@@ -178,13 +182,9 @@ namespace PocketMC.Application.Services.Mods
                 }
             }
 
-            if (totalFiles > 0)
+            if (skippedFiles > 0)
             {
-                double skipRatio = (double)skippedFiles / totalFiles;
-                if (skipRatio > 0.50)
-                {
-                    throw new InvalidOperationException($"This modpack appears to be primarily client-side ({skipRatio:P0} client-only mods) and is unsupported for server installation.");
-                }
+                _logger.LogInformation("Skipped {Skipped} of {Total} client-only files from Modrinth pack.", skippedFiles, totalFiles);
             }
 
             return result;
