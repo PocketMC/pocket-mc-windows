@@ -90,10 +90,10 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 - App-local Java provisioning through Adoptium: **Java 8, 11, 17, 21, and 25**.
 - Automatic version selection based on Minecraft version:
   - 1.0 – 1.16.4 → Java 8
-  - 1.16.5 – 1.17.1 → Java 11
-  - 1.18 – 1.20.4 → Java 17
-  - 1.20.5 – 1.21.1 → Java 21
-  - 1.21.2+ → Java 25
+  - 1.16.5 → Java 11
+  - 1.17 – 1.20.4 → Java 17
+  - 1.20.5 – 1.21.99 → Java 21
+  - 26.x (calendar-versioned) → Java 25
 - Java 25 downloaded in the background automatically. Older versions pulled only when a selected Minecraft version requires them.
 - Custom Java path override for advanced users.
 - PocketMine-MP uses an app-managed PHP 8.2 PM5 runtime, nothing to install globally.
@@ -113,7 +113,8 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 - Seamless detail page navigation resumption: preserves active console or settings view when navigating between dashboard and settings.
 - Stopped or crashed servers can still open a read-only last-session log view.
 - Large logs are tailed, no loading a 500 MB log file into the UI.
-- Console tools: filter, search, command input, session history.
+- Console tools: filter, search, command input with engine-aware command autocomplete (Vanilla, Paper/Spigot, Bedrock, PocketMine-MP), and session history.
+- Dashboard organization: pin favorites or hide server cards (`Show All` toggle with hidden count).
 
 </details>
 
@@ -122,10 +123,11 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 <br>
 
 - Built-in Playit agent provisioning and setup flow (simplified two-step wizard).
-- Embedded Playit tunnel agent v1.0.10 with verified SHA-256 integrity verification.
+- Embedded Playit tunnel agent v2.1.0 (playitd) with pinned SHA-256 integrity verification, isolated IPC via `--socket-path \\.\pipe\pocketmc-playit-<pid>`, and `--secret-path` credential isolation.
 - Dedicated Playit live binary console window with colorized logs, real-time search filtering, and copy controls.
 - Automatic tunnel discovery for matching instance ports.
-- Auto-creates tunnels for Java, Bedrock, Geyser, PocketMine, and Simple Voice Chat when possible.
+- Auto-creates tunnels for Java, Bedrock (with RakNet transport support), Geyser, PocketMine, and Simple Voice Chat when enabled.
+- Per-server `AutoCreatePlayitTunnel` toggle with optional custom public address override (`CustomTunnelAddress`).
 - Interactive Ports Map with local ports, public addresses, roles, and live tunnel status.
 - Clear states for offline agents, invalid tokens, unclaimed agents, pending allocations, and account limits.
 
@@ -145,8 +147,9 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 <summary><b> &nbsp;Mods, plugins, packs, and add-ons</b></summary>
 <br>
 
-- Modrinth browser for server-side mods, plugins, and modpacks.
-- CurseForge browser via your own API key.
+- Modrinth browser for server-side mods, plugins, data packs, resource packs, and modpacks (including client-heavy `.mrpack` packs).
+- CurseForge browser via your own API key (mods, plugins, data packs, resource packs, and modpacks).
+- Local Java Data Pack & Server Resource Pack `.zip` import with archive/manifest validation, SHA-1 Modrinth identification, and dependency prompts.
 - Poggit integration for PocketMine plugins.
 - Map browser for world downloads.
 - Dependency resolution where provider metadata supports it.
@@ -164,8 +167,8 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 <summary><b> &nbsp;Backups, cloud replication, and safe restore</b></summary>
 <br>
 
-- Manual and scheduled backups with retention pruning.
-- Live-server backup: RCON save sync first, console save-command fallback.
+- Manual and scheduled backups with an Automated Data Retention toggle and optional manual-backup keep-limit exemption (`ExcludeManualBackupsFromKeepLimit`).
+- Live-server backup: Bedrock Dedicated Server hot backups (`save hold` / `save query` / `save resume`), Java RCON save sync, and Java console save-command fallback (`save-off` / `save-all flush` / `save-on`).
 - Locked and unsafe files (e.g. `session.lock`) skipped gracefully.
 - Manifest entries include metadata, size deltas, checksums, and failure state.
 - Cloud upload to **Google Drive**, **Dropbox**, and **OneDrive** with upload history and retention handling.
@@ -213,7 +216,7 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 <br>
 
 - Browser-based dashboard for managing servers from any device with light and dark mode support.
-- Start, stop, restart, view the live console, send commands, and manage players remotely.
+- Start, stop, restart, view the live console, send commands, upload files via chunked transfers, and manage players remotely.
 - Secure internet exposure via built-in **Cloudflare Quick Tunnels** or **Playit.gg HTTPS tunnels**, or restrict to LAN only.
 - QR code generated for both local and public URLs, scan to open on mobile instantly.
 - Configurable host port (default: 25580) and per-feature access controls (console commands, player actions).
@@ -230,7 +233,7 @@ Your servers reside on your machine, in the app root you select. PocketMC is not
 
 Generates structured session summaries from server logs using your own API key or a local endpoint.
 
-Supported providers: **Google Gemini** (Gemini 3.x generation default), **OpenAI** (GPT-5 and o-series support), **Anthropic Claude**, **Mistral AI**, **Groq**, **Ollama / compatible local endpoint**
+Supported providers: **Google Gemini** (`gemini-3.8-flash`, `gemini-4-*`), **OpenAI** (`gpt-6-*`, `gpt-5.6-*`), **Anthropic Claude** (`claude-*-5-5`, `claude-fable-5-2`), **Mistral AI** (`mistral-large-latest`, `devstral-latest`), **Groq** (`openai/gpt-oss-20b`, `qwen/qwen3.8-27b`), **Ollama / compatible local or cloud endpoint**
 
 - Built-in Ollama Model Manager: discover local daemons, pull models with live byte-level progress and transfer speeds, remove obsolete weights, and route to local or cloud Ollama endpoints without mandatory API keys.
 - Logs are preprocessed and sanitized (IPs, emails) before being sent. You own the API key and the provider choice.
@@ -252,14 +255,17 @@ Supported providers: **Google Gemini** (Gemini 3.x generation default), **OpenAI
 <summary><b> &nbsp;Windows integration and app polish</b></summary>
 <br>
 
-- Toast notifications for server online, Playit agent connection, Remote Control availability, and AI summary completion: each individually toggleable in App Settings.
+- Toast notifications for server online, scheduled reboot completion, Playit agent connection, Remote Control availability, and AI summary completion: each individually toggleable in App Settings.
 - Tray integration, minimize-to-tray, and start-with-Windows.
 - Start minimized to tray on launch option.
 - Single-instance enforcement: launching the app a second time brings the existing window to the foreground.
 - `pocketmc://` custom URI protocol for deep linking (e.g., Discord bot integration).
-- Velopack update integration with automatic background updates.
+- Velopack update integration with automatic background delta updates.
+- In-app Remote News feed with multi-language support, mirror failover, offline caching, and critical popup notices.
+- Multi-language UI (English and complete Simplified Chinese `zh-CN`) with live language switching.
+- Configurable UI Scaling (`75%–200%`) in Appearance settings.
 - Windows UWP loopback helper for Minecraft Bedrock local access via `CheckNetIsolation.exe`.
-- Mica, Acrylic, Wallpaper Blur, custom background images, Wallpaper Blur Intensity (0-120 px), Darkness & Dimming tint opacity (0-100%), and dynamic accent colors.
+- Mica, Acrylic, Wallpaper Blur, custom background images, Wallpaper Blur Intensity (0–120 px), Darkness & Dimming tint opacity (0–100%), native Windows 11 accent palette resolution, and instant live OS theme/wallpaper sync.
 - Fully customizable Discord Rich Presence: toggle idle state, custom server name, online players, address/tunnel, engine icons, download button, and live in-app preview card.
 - Hardware rendering optimizer: 120Hz/144Hz/240Hz display sync, GPU hardware acceleration, ClearType text, and skeleton loading states.
 - Window geometry persistence: restores window position, size, and maximized state across sessions.
@@ -299,10 +305,14 @@ Custom background images and accent colors with different themes options, custom
 
 ## Installation
 
-Download [`PocketMC-win-Setup.exe`](https://github.com/PocketMC/pocket-mc-windows/releases/latest) from the latest release and run it.
+Download [`PocketMC-win-Setup.exe`](https://github.com/PocketMC/pocket-mc-windows/releases/latest) from the latest release and run it, or install via WinGet:
+
+```powershell
+winget install PocketMC.PocketMC
+```
 
 - Installs per-user, no admin rights required.
-- .NET 8 Desktop Runtime is required and prompted automatically if missing.
+- Self-contained .NET 8 bundle (Desktop + ASP.NET Core runtimes included — no separate .NET runtime installation required).
 - Java and PHP do not need to be globally installed. PocketMC provisions its own runtimes.
 - Updates are handled automatically through Velopack.
 
@@ -330,7 +340,7 @@ Download [`PocketMC-win-Setup.exe`](https://github.com/PocketMC/pocket-mc-window
 | **OS** | Windows 10 build 17763 (1809) or Windows 11 |
 | **Architecture** | x64 |
 | **RAM** | 4 GB minimum — 8 GB+ recommended |
-| **Runtime** | .NET 8 Desktop Runtime |
+| **Runtime** | Self-contained (.NET 8 Desktop + ASP.NET Core bundled) |
 | **Internet** | Required for first-run downloads, marketplace, cloud backups, updates, Playit.gg |
 
 <br>

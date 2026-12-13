@@ -6,7 +6,7 @@ PocketMC features a first-class, built-in integration with **Playit.gg**, allowi
 
 ## Features
 - **Zero Configuration:** Instantly provision public TCP/UDP endpoints from the user interface.
-- **Managed Lifecycle:** PocketMC automatically downloads, validates, launches, monitors, and stops the local Playit.gg client agent in the background alongside your Minecraft instances. On startup, PocketMC checks the actual executable against its supported runtime policy and repairs outdated or corrupt binaries without deleting saved credentials or agent configuration.
+- **Managed Lifecycle:** PocketMC automatically downloads, validates, launches, monitors, and stops the local Playit.gg client agent in the background alongside your Minecraft instances. On startup, PocketMC checks the actual executable against its runtime policy and repairs outdated or corrupt binaries without deleting saved credentials or agent configuration. The agent runs with `--secret-path` for credential isolation and `--socket-path` for namespaced IPC, preventing collisions with other Playit services on the same machine.
 - **Port Matching & Discovery:** Discovers and binds existing tunnels or automatically registers fresh ones matching your Java (`25565`) or Bedrock (`19132`) listener ports.
 - **Real-Time Diagnostics:** The dashboard monitors the agent state and displays public numerical and custom domain addresses as clickable cards.
 - **Unclaimed Account Routing:** Generates and presents claims URLs dynamically to link provisioned agents safely to a personal Playit profile.
@@ -36,7 +36,7 @@ sequenceDiagram
     Client->>Client: Saves Secret Key locally & initiates background agent
 ```
 
-Once provisioned, the client runs `playit.exe` using standard input/output redirection. The output stream is parsed dynamically to extract domain bindings and verify connectivity. The agent ID is recovered automatically from the Playit API response, so no manual agent ID is required during provisioning.
+Once provisioned, the client runs `playit.exe` (v2.1.0, sourced from `playitd-windows-x86_64-signed.exe` with pinned SHA-256 verification) using standard input/output redirection. The process is launched with `--secret-path` for isolated credential storage and `--socket-path \\.\pipe\pocketmc-playit-<pid>` for IPC namespace isolation. The output stream is parsed dynamically to extract domain bindings and verify connectivity. The agent ID is recovered automatically from the Playit API response, so no manual agent ID is required during provisioning.
 
 ---
 

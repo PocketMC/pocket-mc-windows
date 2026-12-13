@@ -33,13 +33,14 @@ PocketMC uses Velopack for packaging and auto-updates.
 # 1. Install Velopack CLI tool
 dotnet tool install -g vpk
 
-# 2. Build and publish Release artifacts
-dotnet build -c Release
-dotnet publish PocketMC.Desktop/PocketMC.Desktop.csproj -c Release -r win-x64 --self-contained false -o publish
+# 2. Build and publish Release artifacts (self-contained)
+dotnet publish PocketMC.Desktop/PocketMC.Desktop.csproj -c Release -r win-x64 --self-contained true -o publish
 
-# 3. Pack the release (replace <version> with version from pocketmc.yml)
-vpk pack --packId PocketMC --packVersion <version> --packDir publish --mainExe PocketMC.Desktop.exe --framework net8.0 --runtime win-x64 --outputDir Releases
+# 3. Pack the release (version from pocketmc.yml)
+vpk pack --packId PocketMC --packVersion <version> --packDir publish --mainExe PocketMC.exe --runtime win-x64 --outputDir Releases
 ```
+
+> **Note:** The CI/CD release pipeline (`release.yml`) publishes `--self-contained true` multi-DLL artifacts and uses `wingetcreate` (downloaded standalone) to submit updates to WinGet under the package ID `PocketMC.PocketMC`.
 
 ---
 
