@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Extensions.Logging;
 using PocketMC.Application.Interfaces;
@@ -47,6 +48,10 @@ namespace PocketMC.Desktop.Features.Tunnel
             _stepDots = new[] { StepDot1, StepDot2 };
             _stepPanels = new[] { Step1Panel, Step2Panel };
 
+            // Keep the native dialog cancel contract while idle. During provisioning
+            // Escape must cancel the operation, not let WPF close the dialog before
+            // the client determines whether the one-use setup code was submitted.
+            PreviewKeyDown += OnPreviewKeyDown;
             Closing += (_, e) =>
             {
                 if (_isConnecting && !SetupCompleted)
@@ -119,6 +124,13 @@ namespace PocketMC.Desktop.Features.Tunnel
             }
         }
 
+        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || !_isConnecting) return;
+            e.Handled = true;
+            _connectCancellation?.Cancel();
+        }
+
         private void BtnCancel_Click(object sender, RoutedEventArgs e)
         {
             if (_isConnecting)
@@ -185,6 +197,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             _isConnecting = true;
             using var cancellation = new CancellationTokenSource();
             _connectCancellation = cancellation;
+            BtnCancel.IsCancel = false;
             BtnPrevStep.IsEnabled = false;
             BtnWizardConnect.IsEnabled = false;
             TxtWizardSetupCode.IsEnabled = false;
@@ -220,6 +233,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             {
                 _isConnecting = false;
                 _connectCancellation = null;
+                BtnCancel.IsCancel = true;
                 BtnPrevStep.IsEnabled = true;
                 BtnWizardConnect.IsEnabled = true;
                 TxtWizardSetupCode.IsEnabled = true;
@@ -261,8 +275,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if (_isConnecting && !SetupCompleted) { _connectCancellation?.Cancel(); return; }
             if (Interlocked.Exchange(ref _closeRequested, 1) != 0) return;
-            DialogResult = true;
-            Close();
+            DialogResult = SetupCompleted;
         }
     }
 }
