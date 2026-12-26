@@ -1,6 +1,7 @@
 using PocketMC.Infrastructure.Configuration;
 using PocketMC.Application.Services.Shell;
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -97,8 +98,7 @@ public sealed class PlayitPartnerCreateAgentResult
 
 public sealed class PlayitPartnerProvisioningClient
 {
-    private readonly ApplicationState _applicationState;
-    private readonly SettingsManager _settingsManager;
+    private readonly Func<IReadOnlyList<string>> _getBackendUrls;
     private readonly HttpClient _httpClient;
     private readonly ILogger<PlayitPartnerProvisioningClient> _logger;
 
@@ -107,14 +107,31 @@ public sealed class PlayitPartnerProvisioningClient
         SettingsManager settingsManager,
         ILogger<PlayitPartnerProvisioningClient> logger,
         HttpClient? httpClient = null)
+        : this(() => settingsManager.GetPlayitPartnerBackendUrls(applicationState.Settings), logger, httpClient)
     {
-        _applicationState = applicationState;
-        _settingsManager = settingsManager;
+    }
+
+    // Isolated fixture seam: tests supply a fixed list, independent of the global
+    // remote configuration (which other tests exercise) or process environment.
+    internal PlayitPartnerProvisioningClient(
+        IReadOnlyList<string> backendUrls,
+        ILogger<PlayitPartnerProvisioningClient> logger,
+        HttpClient httpClient)
+        : this(() => backendUrls, logger, httpClient)
+    {
+    }
+
+    private PlayitPartnerProvisioningClient(
+        Func<IReadOnlyList<string>> getBackendUrls,
+        ILogger<PlayitPartnerProvisioningClient> logger,
+        HttpClient? httpClient)
+    {
+        _getBackendUrls = getBackendUrls;
         _logger = logger;
         _httpClient = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
     }
 
-    public bool IsConfigured => _settingsManager.GetPlayitPartnerBackendUrls(_applicationState.Settings).Count > 0;
+    public bool IsConfigured => _getBackendUrls().Count > 0;
 
     public Uri? GetSetupPageUri()
     {
@@ -131,7 +148,7 @@ public sealed class PlayitPartnerProvisioningClient
         if (string.IsNullOrWhiteSpace(request.SetupCode))
             return PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.InvalidInput);
 
-        var urls = _settingsManager.GetPlayitPartnerBackendUrls(_applicationState.Settings);
+        var urls = _getBackendUrls();
         if (urls.Count == 0)
             return PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.Configuration);
 

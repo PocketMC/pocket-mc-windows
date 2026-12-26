@@ -15,12 +15,11 @@ public sealed class PlayitPartnerProvisioningClientTests
 
     private static PlayitPartnerProvisioningClient Client(
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> sender,
-        bool handleHealth = false)
+        bool handleHealth = false,
+        IReadOnlyList<string>? proxyUrls = null)
     {
-        var state = new ApplicationState();
-        var settings = new SettingsManager(Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".json"),
-            NullLogger<SettingsManager>.Instance);
-        return new PlayitPartnerProvisioningClient(state, settings,
+        return new PlayitPartnerProvisioningClient(
+            proxyUrls ?? new[] { "https://primary.test", "https://secondary.test" },
             NullLogger<PlayitPartnerProvisioningClient>.Instance,
             new HttpClient(new DelegateHttpMessageHandler((message, token) =>
                 !handleHealth && message.Method == HttpMethod.Get
@@ -51,7 +50,8 @@ public sealed class PlayitPartnerProvisioningClientTests
         var result = await client.CreateAgentAsync(Request());
         Assert.True(result.Success);
         Assert.Equal(new[] { HttpMethod.Get, HttpMethod.Get, HttpMethod.Post }, calls.Select(c => c.Method));
-        Assert.NotEqual(calls[0].Host, calls[1].Host);
+        Assert.Equal("primary.test", calls[0].Host);
+        Assert.Equal("secondary.test", calls[1].Host);
         Assert.Equal(calls[1].Host, calls[2].Host);
     }
 
@@ -67,7 +67,36 @@ public sealed class PlayitPartnerProvisioningClientTests
         }, handleHealth: true);
         var result = await client.CreateAgentAsync(Request());
         Assert.Equal(ProvisioningFailure.Unavailable, result.Failure);
-        Assert.True(healthCalls > 1);
+        Assert.Equal(2, healthCalls);
+    }
+
+    [Fact]
+    public async Task OnlyConfiguredProxyIsCheckedWhenItsHealthFails()
+    {
+        int calls = 0;
+        var client = Client((message, _) =>
+        {
+            calls++;
+            Assert.Equal(HttpMethod.Get, message.Method);
+            Assert.Equal("only-proxy.test", message.RequestUri!.Host);
+            return Task.FromResult(Reply(HttpStatusCode.ServiceUnavailable, "{}"));
+        }, handleHealth: true, proxyUrls: new[] { "https://only-proxy.test" });
+
+        Assert.True(client.IsConfigured);
+        var result = await client.CreateAgentAsync(Request());
+        Assert.Equal(ProvisioningFailure.Unavailable, result.Failure);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task EmptyProxyListDoesNotSendAnyRequests()
+    {
+        var client = Client((_, _) => throw new InvalidOperationException("Unexpected request"),
+            handleHealth: true, proxyUrls: Array.Empty<string>());
+
+        Assert.False(client.IsConfigured);
+        var result = await client.CreateAgentAsync(Request());
+        Assert.Equal(ProvisioningFailure.Configuration, result.Failure);
     }
 
     [Fact]
@@ -176,7 +205,7 @@ public sealed class PlayitPartnerProvisioningClientTests
         var result = await client.CreateAgentAsync(Request());
         Assert.Equal(ProvisioningFailure.Configuration, result.Failure);
         Assert.Equal("2d2e2de109734257b6da70870ca68c3a", result.CorrelationId);
-        Assert.True(calls > 1);
+        Assert.Equal(2, calls);
     }
 
     [Fact]
