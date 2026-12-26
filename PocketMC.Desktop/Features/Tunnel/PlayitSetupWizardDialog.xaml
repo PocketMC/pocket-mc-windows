@@ -133,6 +133,10 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                Visibility="Collapsed"/>
 
+                    <ui:Button Content="{loc:Tr 'Use standalone Playit'}"
+                               Appearance="Secondary" Cursor="Hand" Margin="0,8,0,0"
+                               HorizontalAlignment="Left" Click="BtnStandalonePlayit_Click"/>
+
                     <!-- Connecting spinner -->
                     <StackPanel x:Name="ConnectingPanel" Orientation="Horizontal"
                                 Margin="0,8,0,0" Visibility="Collapsed">
@@ -153,7 +157,7 @@
                        Appearance="Secondary"
                        Cursor="Hand"
                        Margin="0,0,8,0"
-                       IsCancel="True"
+                       IsCancel="False"
                        AutomationProperties.Name="{loc:Tr 'Cancel wizard'}"
                        Click="BtnCancel_Click"/>
             <ui:Button x:Name="BtnPrevStep"

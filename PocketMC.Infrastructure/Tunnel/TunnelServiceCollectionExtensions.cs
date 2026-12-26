@@ -31,8 +31,8 @@ namespace PocketMC.Infrastructure.Tunnel
         {
             services.AddHttpClient<PlayitPartnerProvisioningClient>(client =>
                 client.DefaultRequestHeaders.Add("User-Agent", $"{PocketMC.Infrastructure.Configuration.AppConfig.AppName}-Desktop/{PocketMC.Infrastructure.Configuration.AppConfig.AppVersion}"))
-            .AddStandardResilience()
-            .AddHttpMessageHandler<PocketMC.Infrastructure.Http.LoggingHttpMessageHandler>();
+            // Provisioning POSTs are non-idempotent; no retry policies or redirects.
+            .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false });
             services.AddSingleton<PlayitAgentProcessManager>();
             services.AddSingleton<PlayitAgentStateMachine>();
             services.AddSingleton<PlayitApiClient>();
