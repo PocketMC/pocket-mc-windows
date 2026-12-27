@@ -144,6 +144,18 @@ public sealed class SettingsManagerPersistenceTests : IDisposable
         Assert.Equal(1234, persisted["application"]!["consoleBufferSize"]!.GetValue<int>());
     }
 
+    [Fact]
+    public void HidePeriodicListPolling_DefaultsOnAndRoundTripsWithoutClobberingSettings()
+    {
+        Directory.CreateDirectory(_tempDirectory);
+        var manager = new SettingsManager(Path.Combine(_tempDirectory, "settings.json"));
+        Assert.True(manager.Load().HidePeriodicListPolling);
+        manager.Update(s => { s.ConsoleBufferSize = 1234; s.HidePeriodicListPolling = false; return s; });
+        var reloaded = manager.Load();
+        Assert.False(reloaded.HidePeriodicListPolling);
+        Assert.Equal(1234, reloaded.ConsoleBufferSize);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_tempDirectory))

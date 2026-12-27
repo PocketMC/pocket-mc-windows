@@ -257,7 +257,7 @@ public sealed class PlayerManagementViewModel : ViewModelBase, IDisposable
 
         try
         {
-            await _serverProcess!.WriteListCommandAsync();
+            await _serverProcess!.WriteInputAsync("list");
         }
         catch (Exception ex)
         {

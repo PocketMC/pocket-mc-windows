@@ -25,6 +25,7 @@ namespace PocketMC.Domain.Models
         public bool MinimizeToTrayOnClose { get; set; }
         public bool KeepComputerAwakeWhileServersRunning { get; set; } = true;
         public int ConsoleBufferSize { get; set; } = 5000;
+        public bool HidePeriodicListPolling { get; set; } = true;
         public bool EnableTelemetry { get; set; } = true;
         public string? LastSeenChangelogVersion { get; set; }
         public bool HasCompletedFirstLaunch { get; set; }

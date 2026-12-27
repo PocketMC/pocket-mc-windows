@@ -188,6 +188,8 @@
     "Auto-Restart Paused": "自动重启已暂停",
     "Auto-Update": "自动更新",
     "Auto-scroll": "自动滚动",
+    "Hide automatic player-list polling": "隐藏自动玩家列表查询",
+    "Hide automatic list commands and responses; manual commands remain visible.": "隐藏自动列表命令及其响应；仍显示手动命令。",
     "Auto-start server at PocketMC startup": "PocketMC 启动时自动启动服务器",
     "Automated Backups": "自动备份",
     "Automated Data Retention": "自动数据保留",

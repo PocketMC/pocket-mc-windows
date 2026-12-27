@@ -40,6 +40,7 @@ namespace PocketMC.Infrastructure.Configuration
                     MinimizeToTrayOnClose = settings.MinimizeToTrayOnClose,
                     KeepComputerAwakeWhileServersRunning = settings.KeepComputerAwakeWhileServersRunning,
                     ConsoleBufferSize = settings.ConsoleBufferSize,
+                    HidePeriodicListPolling = settings.HidePeriodicListPolling,
                     EnableTelemetry = settings.EnableTelemetry,
                     LastSeenChangelogVersion = settings.LastSeenChangelogVersion,
                     HasCompletedFirstLaunch = settings.HasCompletedFirstLaunch,
@@ -260,6 +261,7 @@ namespace PocketMC.Infrastructure.Configuration
                 targetSettings.MinimizeToTrayOnClose = package.AppBehavior.MinimizeToTrayOnClose;
                 targetSettings.KeepComputerAwakeWhileServersRunning = package.AppBehavior.KeepComputerAwakeWhileServersRunning;
                 targetSettings.ConsoleBufferSize = package.AppBehavior.ConsoleBufferSize;
+                targetSettings.HidePeriodicListPolling = package.AppBehavior.HidePeriodicListPolling;
                 targetSettings.EnableTelemetry = package.AppBehavior.EnableTelemetry;
                 targetSettings.LastSeenChangelogVersion = package.AppBehavior.LastSeenChangelogVersion;
                 targetSettings.HasCompletedFirstLaunch = package.AppBehavior.HasCompletedFirstLaunch;

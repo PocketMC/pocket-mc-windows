@@ -55,6 +55,7 @@ namespace PocketMC.Desktop.Features.Console
         public string Text { get; set; } = string.Empty;
         public Brush TextColor { get; set; } = Brushes.LightGray;
         public LogLevel Level { get; set; } = LogLevel.Info;
+        public bool IsPeriodicPoll { get; set; }
     }
 
     /// <summary>
@@ -130,6 +131,25 @@ namespace PocketMC.Desktop.Features.Console
         private bool _isFilterError = true;
         private bool _isFilterSystem = true;
         private bool _isRegexEnabled = false;
+        private bool _hidePeriodicListPolling;
+
+        public bool HidePeriodicListPolling
+        {
+            get => _hidePeriodicListPolling;
+            set
+            {
+                if (!SetProperty(ref _hidePeriodicListPolling, value)) return;
+                // Merge just this setting into the latest document; do not overwrite concurrent edits.
+                try
+                {
+                    var updated = _serviceProvider.GetRequiredService<PocketMC.Infrastructure.Configuration.SettingsManager>()
+                        .Update(settings => { settings.HidePeriodicListPolling = value; return settings; });
+                    _applicationState.ApplySettings(updated);
+                }
+                catch (Exception ex) { _logger.LogWarning(ex, "Failed to persist console poll display setting."); }
+                ApplyFilters();
+            }
+        }
 
         public bool IsFilterChat { get => _isFilterChat; set { if (SetProperty(ref _isFilterChat, value)) ApplyFilters(); } }
         public bool IsFilterInfo { get => _isFilterInfo; set { if (SetProperty(ref _isFilterInfo, value)) ApplyFilters(); } }
@@ -207,6 +227,7 @@ namespace PocketMC.Desktop.Features.Console
             _logHistoryService = logHistoryService;
             _logger = logger;
 
+            _hidePeriodicListPolling = _applicationState.Settings.HidePeriodicListPolling;
             _maxLogLines = _applicationState.Settings.ConsoleBufferSize;
             if (_maxLogLines <= 0) _maxLogLines = 5000;
 
@@ -214,10 +235,10 @@ namespace PocketMC.Desktop.Features.Console
             DataContext = this;
 
             // Subscribe to output events
+            int replayedLines = 0;
             if (_serverProcess != null)
             {
-                _serverProcess.OnOutputLine += OnOutputReceived;
-                _serverProcess.OnErrorLine += OnErrorReceived;
+                replayedLines = _serverProcess.SubscribeConsoleOutput(OnConsoleOutputReceived, _maxLogLines);
                 _serverProcess.OnStateChanged += OnStateChanged;
                 _serverProcess.OnServerCrashed += OnServerCrashed;
                 _serverProcess.OnOnlinePlayersUpdated += OnOnlinePlayersUpdated;
@@ -243,15 +264,9 @@ namespace PocketMC.Desktop.Features.Console
 
             ReadOnlyLogInfoBar.Visibility = IsReadOnlySessionLog ? Visibility.Visible : Visibility.Collapsed;
 
-            // 1. Load the configured tail of session history without blocking the UI.
-            _ = LoadSessionLogHistoryAsync();
-
-            // 2. Drain and CLEAR the transient buffer
-            // We clear it because the log file already contains these lines (autoflush is on)
-            if (_serverProcess != null)
-            {
-                if (_serverProcess.OutputBuffer is ConcurrentQueue<string> queue) { while (queue.TryDequeue(out _)) { } }
-            }
+            // Live output is replayed with its original provenance. A historical text log
+            // has no command origin metadata, so leave all its lines visible.
+            if (!IsLiveProcess && replayedLines == 0) _ = LoadSessionLogHistoryAsync();
 
             // 3. If in crashed state, show the crash banner immediately (NET-10)
             if (_serverProcess?.State == ServerState.Crashed && !string.IsNullOrEmpty(_serverProcess.CrashContext))
@@ -306,18 +321,15 @@ namespace PocketMC.Desktop.Features.Console
 
 
 
-        private void OnOutputReceived(string line)
+        private void OnConsoleOutputReceived(ServerProcess.ConsoleOutputLine output)
         {
-            _pendingLines.Enqueue(ColorizeLogLine(line));
-            if (LineMayAffectPlayerStatus(line))
-            {
+            LogLine line = output.IsError
+                ? new LogLine { Text = output.Text, TextColor = Brushes.Red, Level = LogLevel.Error }
+                : ColorizeLogLine(output.Text);
+            line.IsPeriodicPoll = output.IsPeriodicPoll;
+            _pendingLines.Enqueue(line);
+            if (!output.IsError && LineMayAffectPlayerStatus(output.Text))
                 Dispatcher.InvokeAsync(() => OnPropertyChanged(nameof(PlayerStatus)));
-            }
-        }
-
-        private void OnErrorReceived(string line)
-        {
-            _pendingLines.Enqueue(new LogLine { Text = line, TextColor = Brushes.Red, Level = LogLevel.Error });
         }
 
         private void OnStateChanged(ServerState state)
@@ -412,6 +424,8 @@ namespace PocketMC.Desktop.Features.Console
 
         private bool PassesFilter(LogLine line)
         {
+            if (HidePeriodicListPolling && line.IsPeriodicPoll) return false;
+
             // 1. Severity/Level Toggles
             bool passesToggle = line.Level switch
             {
@@ -468,119 +482,9 @@ namespace PocketMC.Desktop.Features.Console
                     preferCurrentSession: true,
                     isLive: IsLiveProcess);
 
-                int autoListSuppressCounter = 0;
-                bool suppressingListResponse = false;
-
-                int? pendingMultilinePlayerCount = null;
-                var pendingMultilinePlayerNames = new System.Collections.Generic.List<string>();
-                var pendingMultilineStyle = PlayerListContinuationStyle.None;
-                var playerListParser = new PlayerListParser();
-
                 foreach (string line in result.Lines)
                 {
-                    string sanitizedLine = LogSanitizer.SanitizeConsoleLine(line);
-                    bool shouldSuppress = false;
-
-                    if (suppressingListResponse && pendingMultilinePlayerCount.HasValue)
-                    {
-                        if (playerListParser.TryParseContinuationLine(sanitizedLine, pendingMultilineStyle, out string playerName))
-                        {
-                            pendingMultilinePlayerNames.Add(playerName);
-                            shouldSuppress = true;
-
-                            if (pendingMultilinePlayerNames.Count >= pendingMultilinePlayerCount.Value)
-                            {
-                                pendingMultilinePlayerCount = null;
-                                pendingMultilinePlayerNames.Clear();
-                                pendingMultilineStyle = PlayerListContinuationStyle.None;
-                                suppressingListResponse = false;
-                            }
-                        }
-                        else
-                        {
-                            pendingMultilinePlayerCount = null;
-                            pendingMultilinePlayerNames.Clear();
-                            pendingMultilineStyle = PlayerListContinuationStyle.None;
-                            suppressingListResponse = false;
-                        }
-                    }
-
-                    if (!shouldSuppress)
-                    {
-                        bool isListResponse = ServerProcess.IsListResponseLine(sanitizedLine);
-                        if (isListResponse)
-                        {
-                            autoListSuppressCounter++;
-
-                            if (autoListSuppressCounter >= 100)
-                            {
-                                autoListSuppressCounter = 0;
-                                suppressingListResponse = false;
-                                shouldSuppress = false;
-                            }
-                            else
-                            {
-                                suppressingListResponse = true;
-                                shouldSuppress = true;
-
-                                var parseResult = playerListParser.ParseLine(sanitizedLine, _metadata.ServerType);
-                                if (parseResult != null && !parseResult.IsComplete)
-                                {
-                                    pendingMultilinePlayerCount = parseResult.OnlinePlayerCount;
-                                    pendingMultilinePlayerNames.Clear();
-                                    pendingMultilineStyle = parseResult.ContinuationStyle;
-                                }
-                                else
-                                {
-                                    pendingMultilinePlayerCount = null;
-                                    pendingMultilinePlayerNames.Clear();
-                                    pendingMultilineStyle = PlayerListContinuationStyle.None;
-                                }
-                            }
-                        }
-                        else
-                        {
-                            suppressingListResponse = false;
-                        }
-                    }
-
-                    if (!shouldSuppress)
-                    {
-                        if (pendingMultilinePlayerCount.HasValue)
-                        {
-                            if (playerListParser.TryParseContinuationLine(sanitizedLine, pendingMultilineStyle, out string playerName))
-                            {
-                                pendingMultilinePlayerNames.Add(playerName);
-                                if (pendingMultilinePlayerNames.Count >= pendingMultilinePlayerCount.Value)
-                                {
-                                    pendingMultilinePlayerCount = null;
-                                    pendingMultilinePlayerNames.Clear();
-                                    pendingMultilineStyle = PlayerListContinuationStyle.None;
-                                }
-                            }
-                            else
-                            {
-                                pendingMultilinePlayerCount = null;
-                                pendingMultilinePlayerNames.Clear();
-                                pendingMultilineStyle = PlayerListContinuationStyle.None;
-                            }
-                        }
-                        else
-                        {
-                            var parseResult = playerListParser.ParseLine(sanitizedLine, _metadata.ServerType);
-                            if (parseResult != null && !parseResult.IsComplete)
-                            {
-                                pendingMultilinePlayerCount = parseResult.OnlinePlayerCount;
-                                pendingMultilinePlayerNames.Clear();
-                                pendingMultilineStyle = parseResult.ContinuationStyle;
-                            }
-                        }
-                    }
-
-                    if (!shouldSuppress)
-                    {
-                        _pendingLines.Enqueue(ColorizeLogLine(sanitizedLine));
-                    }
+                    _pendingLines.Enqueue(ColorizeLogLine(LogSanitizer.SanitizeConsoleLine(line)));
                 }
             }
             catch (Exception ex)
@@ -1008,7 +912,7 @@ namespace PocketMC.Desktop.Features.Console
             CloseSuggestionsPopup();
 
             // Echo the command in the log
-            Logs.Add(new LogLine { Text = $"> {command}", TextColor = Brushes.CornflowerBlue });
+            _pendingLines.Enqueue(new LogLine { Text = $"> {command}", TextColor = Brushes.CornflowerBlue });
             SetCommandTextSafely(string.Empty);
 
             try
@@ -1100,8 +1004,7 @@ namespace PocketMC.Desktop.Features.Console
 
             if (_serverProcess != null)
             {
-                _serverProcess.OnOutputLine -= OnOutputReceived;
-                _serverProcess.OnErrorLine -= OnErrorReceived;
+                _serverProcess.UnsubscribeConsoleOutput(OnConsoleOutputReceived);
                 _serverProcess.OnStateChanged -= OnStateChanged;
                 _serverProcess.OnServerCrashed -= OnServerCrashed;
                 _serverProcess.OnOnlinePlayersUpdated -= OnOnlinePlayersUpdated;

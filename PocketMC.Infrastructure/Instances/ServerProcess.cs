@@ -62,17 +62,38 @@ public class ServerProcess : IServerProcess, IDisposable
     private bool _hasLoggedMixinWarning;
     private bool _hasLoggedFmlWarning;
 
-    // ── List-command console suppression ──────────────────────────────
-    // Programmatic "list" commands flood the console with player-count
-    // responses every few seconds.  We suppress the output lines from
-    // OnOutputLine (the console UI feed) while keeping ALL internal
-    // processing intact (output buffer, session log, player counting).
-    // Every Nth response is still shown so the console isn't completely
-    // silent about list activity.
-    private const int ListSuppressShowEvery = 100;
-    private int _pendingAutoListCommands;
-    private int _autoListSuppressCounter;
-    private bool _suppressingListResponse;
+    private readonly ConsolePollClassifier _consolePollClassifier;
+    private readonly object _consoleOutputLock = new();
+    private readonly Queue<ConsoleOutputLine> _consoleOutput = new();
+    private event Action<ConsoleOutputLine>? ConsoleLine;
+
+    public sealed record ConsoleOutputLine(string Text, bool IsError, bool IsPeriodicPoll);
+
+    // Subscribe and replay atomically so reopening the live console keeps provenance.
+    public int SubscribeConsoleOutput(Action<ConsoleOutputLine> listener, int maxLines)
+    {
+        lock (_consoleOutputLock)
+        {
+            foreach (var line in _consoleOutput.TakeLast(Math.Max(1, maxLines))) listener(line);
+            ConsoleLine += listener;
+            return Math.Min(_consoleOutput.Count, Math.Max(1, maxLines));
+        }
+    }
+
+    public void UnsubscribeConsoleOutput(Action<ConsoleOutputLine> listener)
+    {
+        lock (_consoleOutputLock) ConsoleLine -= listener;
+    }
+
+    private void PublishConsoleLine(ConsoleOutputLine line)
+    {
+        lock (_consoleOutputLock)
+        {
+            if (_consoleOutput.Count >= MAX_BUFFER_LINES) _consoleOutput.Dequeue();
+            _consoleOutput.Enqueue(line);
+            ConsoleLine?.Invoke(line);
+        }
+    }
 
     public Guid InstanceId { get; }
     public ServerState State { get; private set; } = ServerState.Stopped;
@@ -120,6 +141,7 @@ public class ServerProcess : IServerProcess, IDisposable
         _jobObject = jobObject;
         _launchConfigurator = launchConfigurator;
         _playerListParser = playerListParser;
+        _consolePollClassifier = new ConsolePollClassifier(playerListParser);
         _logger = logger;
     }
 
@@ -132,6 +154,8 @@ public class ServerProcess : IServerProcess, IDisposable
             throw new InvalidOperationException($"Cannot start server — current state is {State}.");
 
         _serverType = meta.ServerType;
+        _consolePollClassifier.Reset();
+        lock (_consoleOutputLock) _consoleOutput.Clear();
         WorkingDirectory = workingDir;
         CloseSessionLog();
         InitializeSessionLog(workingDir);
@@ -239,7 +263,9 @@ public class ServerProcess : IServerProcess, IDisposable
         }
     }
 
-    public async Task WriteInputAsync(string command)
+    public Task WriteInputAsync(string command) => WriteInputAsync(command, false);
+
+    private async Task WriteInputAsync(string command, bool periodicPoll)
     {
         if (_process == null || _process.HasExited)
         {
@@ -253,8 +279,20 @@ public class ServerProcess : IServerProcess, IDisposable
             {
                 if (_process != null && !_process.HasExited)
                 {
-                    await _process.StandardInput.WriteLineAsync(command);
-                    await _process.StandardInput.FlushAsync();
+                    _consolePollClassifier.RecordCommand(command, periodicPoll);
+                    if (periodicPoll) PublishConsoleLine(new ConsoleOutputLine("> list", false, true));
+                    try
+                    {
+                        await _process.StandardInput.WriteLineAsync(command);
+                        await _process.StandardInput.FlushAsync();
+                    }
+                    catch
+                    {
+                        // A partial write may already have reached the server. Never guess the response origin.
+                        if (periodicPoll || ConsolePollClassifier.IsListCommand(command))
+                            _consolePollClassifier.MarkUncertain();
+                        throw;
+                    }
                 }
             }
             finally
@@ -285,19 +323,8 @@ public class ServerProcess : IServerProcess, IDisposable
         AppendOutput(line, false);
     }
 
-    /// <summary>
-    /// Sends the "list" command to the server and marks the response for
-    /// console-display suppression.  All internal processing (player count,
-    /// session log, output buffer) continues normally — only the
-    /// <see cref="OnOutputLine"/> event is suppressed for the response lines.
-    /// Every <see cref="ListSuppressShowEvery"/>th response is still emitted
-    /// so the user knows the feature is active.
-    /// </summary>
-    public async Task WriteListCommandAsync()
-    {
-        Interlocked.Increment(ref _pendingAutoListCommands);
-        await WriteInputAsync("list");
-    }
+    /// <summary>Periodic PocketMC player polling, distinct from user commands.</summary>
+    public Task WriteListCommandAsync() => WriteInputAsync("list", true);
 
     public async Task StopAsync(int timeoutMs = 15000)
     {
@@ -384,7 +411,7 @@ public class ServerProcess : IServerProcess, IDisposable
             string? line;
             while ((line = await reader.ReadLineAsync()) != null)
             {
-                AppendOutput(line, isError);
+                AppendOutput(line, isError, fromServerStream: true);
                 if (!isError)
                 {
                     foreach (var kvp in _outputWaiters)
@@ -412,7 +439,7 @@ public class ServerProcess : IServerProcess, IDisposable
         }
     }
 
-    private void AppendOutput(string line, bool isError = false)
+    private void AppendOutput(string line, bool isError = false, bool fromServerStream = false)
     {
         string sanitizedLine = LogSanitizer.SanitizeConsoleLine(line);
         _outputBuffer.Enqueue(sanitizedLine);
@@ -427,7 +454,11 @@ public class ServerProcess : IServerProcess, IDisposable
             }
         }
 
-        if (isError) OnErrorLine?.Invoke(sanitizedLine);
+        if (isError)
+        {
+            PublishConsoleLine(new ConsoleOutputLine(sanitizedLine, true, false));
+            OnErrorLine?.Invoke(sanitizedLine);
+        }
         else
         {
             if (PlayerGamemodeLogParser.MightContainGamemode(sanitizedLine))
@@ -450,74 +481,23 @@ public class ServerProcess : IServerProcess, IDisposable
                 else if ((sanitizedLine.Contains("org.spongepowered.asm.mixin.") || sanitizedLine.Contains("cpw.mods.modlauncher") || sanitizedLine.Contains("Found mod file")) && !_hasLoggedMixinWarning)
                 {
                     _hasLoggedMixinWarning = true;
+                    PublishConsoleLine(new ConsoleOutputLine("[PocketMC Health Check] Forge is injecting Mixins and discovering mods. This is a CPU intensive phase and may take several minutes. The server is NOT frozen.", false, false));
                     OnOutputLine?.Invoke("[PocketMC Health Check] Forge is injecting Mixins and discovering mods. This is a CPU intensive phase and may take several minutes. The server is NOT frozen.");
                 }
                 else if ((sanitizedLine.Contains("Forge Mod Loader") || sanitizedLine.Contains("FML")) && sanitizedLine.Contains("preinitialization") && !_hasLoggedFmlWarning)
                 {
                     _hasLoggedFmlWarning = true;
+                    PublishConsoleLine(new ConsoleOutputLine("[PocketMC Health Check] FML Pre-Initialization started. Mod loading can take a significant amount of time depending on the modpack size...", false, false));
                     OnOutputLine?.Invoke("[PocketMC Health Check] FML Pre-Initialization started. Mod loading can take a significant amount of time depending on the modpack size...");
                 }
             }
 
             UpdatePlayerCount(sanitizedLine);
 
-            // Determine if this line should be hidden from the console UI.
-            if (!ShouldSuppressListLine(sanitizedLine))
-            {
-                OnOutputLine?.Invoke(sanitizedLine);
-            }
+            bool isPoll = fromServerStream && _consolePollClassifier.Classify(sanitizedLine, _serverType);
+            PublishConsoleLine(new ConsoleOutputLine(sanitizedLine, false, isPoll));
+            OnOutputLine?.Invoke(sanitizedLine);
         }
-    }
-
-    /// <summary>
-    /// Returns true when the line is part of an auto-generated "list"
-    /// command response and should be hidden from the console display.
-    /// </summary>
-    private bool ShouldSuppressListLine(string line)
-    {
-        // If we're in the middle of suppressing multi-line continuation,
-        // keep suppressing until the multi-line parse completes.
-        if (_suppressingListResponse && _pendingMultilinePlayerCount.HasValue)
-        {
-            return true;
-        }
-
-        // Check if this is a list-response header line.
-        bool isListResponse = IsListResponseLine(line);
-
-        if (isListResponse && Volatile.Read(ref _pendingAutoListCommands) > 0)
-        {
-            Interlocked.Decrement(ref _pendingAutoListCommands);
-            _autoListSuppressCounter++;
-
-            if (_autoListSuppressCounter >= ListSuppressShowEvery)
-            {
-                // Let this one through so the console shows periodic proof of life.
-                _autoListSuppressCounter = 0;
-                _suppressingListResponse = false;
-                return false;
-            }
-
-            // Suppress this response (and any continuation lines).
-            _suppressingListResponse = true;
-            return true;
-        }
-
-        // Not a list response — clear the suppression flag.
-        _suppressingListResponse = false;
-        return false;
-    }
-
-    /// <summary>
-    /// Detects whether a line is the header of a "list" command response
-    /// across all supported server types (Java, Bedrock, PocketMine).
-    /// </summary>
-    public static bool IsListResponseLine(string line)
-    {
-        // Fast path: all known list-response formats contain one of these.
-        return line.Contains("players online", StringComparison.OrdinalIgnoreCase) ||
-               line.Contains("Players connected", StringComparison.OrdinalIgnoreCase) ||
-               line.Contains("Online players", StringComparison.OrdinalIgnoreCase);
     }
 
     private void UpdatePlayerCount(string line)

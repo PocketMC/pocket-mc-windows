@@ -90,6 +90,7 @@ namespace PocketMC.Domain.Models
 
         // Console Settings
         public int ConsoleBufferSize { get; set; } = 5000;
+        public bool HidePeriodicListPolling { get; set; } = true;
 
         // Discord Rich Presence
         public DiscordRpcSettings DiscordRpc { get; set; } = new();
