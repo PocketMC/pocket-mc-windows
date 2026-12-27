@@ -119,22 +119,28 @@ public sealed class AccentColorSettingsTests : IDisposable
     }
 
     [Fact]
-    public void ApplyCustomAccent_PopulatesAllControlAndButtonBrushesWithReadableForeground()
+    public async Task ApplyCustomAccent_PopulatesAllControlAndButtonBrushesWithReadableForeground()
     {
-        Exception? threadException = null;
-        var thread = new Thread(() =>
+        System.Windows.Application? usedApplication = null;
+        await SharedWpfStaHost.RunAsync(() =>
         {
+            var app = System.Windows.Application.Current!;
+            app.VerifyAccess();
+            usedApplication = app;
+            // Preserve the shared resource state for other WPF tests.
+            var original = app.Resources.Keys.Cast<object>()
+                .ToDictionary(key => key, key => app.Resources[key]);
+            var previousAccent = app.Resources["SystemAccentColor"] is Color color
+                ? color : Wpf.Ui.Appearance.ApplicationAccentColorManager.SystemAccent;
+            var appState = new PocketMC.Application.Services.Shell.ApplicationState();
+            appState.Settings.WindowBackdrop = "FakeMica";
+            appState.Settings.AccentColorMode = AccentColorService.CustomMode;
+            appState.Settings.CustomAccentColor = "#744DA9";
+
+            using var service = new AccentColorService(appState);
             try
             {
-                var app = System.Windows.Application.Current ?? new System.Windows.Application();
-                var appState = new PocketMC.Application.Services.Shell.ApplicationState();
-                appState.Settings.WindowBackdrop = "FakeMica";
-                appState.Settings.AccentColorMode = AccentColorService.CustomMode;
-                appState.Settings.CustomAccentColor = "#744DA9";
-
-                using var service = new AccentColorService(appState);
                 service.ApplyCustomAccent(Color.FromRgb(0x74, 0x4D, 0xA9));
-
                 Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["AccentButtonForeground"]).Color);
                 Assert.Equal(Color.FromRgb(0xFF, 0xFF, 0xFF), ((SolidColorBrush)app.Resources["TextOnAccentFillColorPrimaryBrush"]).Color);
                 Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["AccentButtonBackground"]).Color);
@@ -143,16 +149,26 @@ public sealed class AccentColorSettingsTests : IDisposable
                 Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["ToggleSwitchFillOn"]).Color);
                 Assert.Equal(Color.FromRgb(0x74, 0x4D, 0xA9), ((SolidColorBrush)app.Resources["SliderThumbBackground"]).Color);
             }
-            catch (Exception ex)
+            finally
             {
-                threadException = ex;
+                service.ApplyCustomAccent(previousAccent);
+                foreach (var key in app.Resources.Keys.Cast<object>().Where(key => !original.ContainsKey(key)).ToArray())
+                    app.Resources.Remove(key);
+                foreach (var entry in original)
+                    app.Resources[entry.Key] = entry.Value;
             }
+            return Task.CompletedTask;
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
 
-        Assert.Null(threadException);
+        // Regression: running the accent test must leave a live dispatcher for the
+        // subsequent marketplace and settings tests, not a dead global Application.
+        await SharedWpfStaHost.RunAsync(async () =>
+        {
+            await Task.Yield();
+            Assert.Same(usedApplication, System.Windows.Application.Current);
+            Assert.True(System.Windows.Application.Current!.Dispatcher.CheckAccess());
+            Assert.False(System.Windows.Application.Current.Dispatcher.HasShutdownStarted);
+        });
     }
 
     public void Dispose()

@@ -42,6 +42,22 @@ public class KeyboardNavigationAndAccessibilityTests
     }
 
     [Fact]
+    public void PlayitWizard_ActiveProvisioningInterceptsEscapeAndRestoresNativeCancel()
+    {
+        string sourcePath = TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop", "Features", "Tunnel", "PlayitSetupWizardDialog.xaml.cs");
+        string source = File.ReadAllText(sourcePath);
+        Assert.Contains("PreviewKeyDown += OnPreviewKeyDown;", source);
+        Assert.Contains("e.Key != Key.Escape || !_isConnecting", source);
+        Assert.Contains("e.Handled = true;\n            _connectCancellation?.Cancel();", source.Replace("\r\n", "\n"));
+        Assert.Contains("BtnCancel.IsCancel = false;", source);
+        Assert.Contains("BtnCancel.IsCancel = true;", source);
+        Assert.True(source.IndexOf("BtnCancel.IsCancel = false;", StringComparison.Ordinal) <
+                    source.IndexOf("await _playitAgentService.ConnectWithSetupCodeAsync", StringComparison.Ordinal));
+        Assert.Contains("DialogResult = SetupCompleted;", source);
+    }
+
+    [Fact]
     public void MainWindow_NavigationViewItems_HaveAccessibleNamesAndHelpTexts()
     {
         string xamlPath = TestSourceFileResolver.Resolve("PocketMC.Desktop", "Features", "Shell", "MainWindow.xaml");

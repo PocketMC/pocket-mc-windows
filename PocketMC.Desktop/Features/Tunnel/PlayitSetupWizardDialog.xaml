@@ -133,6 +133,10 @@
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                Visibility="Collapsed"/>
 
+                    <ui:Button Content="{loc:Tr 'Use standalone Playit'}"
+                               Appearance="Secondary" Cursor="Hand" Margin="0,8,0,0"
+                               HorizontalAlignment="Left" Click="BtnStandalonePlayit_Click"/>
+
                     <!-- Connecting spinner -->
                     <StackPanel x:Name="ConnectingPanel" Orientation="Horizontal"
                                 Margin="0,8,0,0" Visibility="Collapsed">
@@ -149,7 +153,7 @@
 
         <!-- Navigation / Footer Buttons -->
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
-            <ui:Button Content="{loc:Tr 'Cancel'}"
+            <ui:Button x:Name="BtnCancel" Content="{loc:Tr 'Cancel'}"
                        Appearance="Secondary"
                        Cursor="Hand"
                        Margin="0,0,8,0"

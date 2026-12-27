@@ -65,6 +65,7 @@ namespace PocketMC.Infrastructure.Tunnel
         private bool _tunnelRunningAlreadyFired;
         private bool _manualStopRequested;
         private int _unexpectedRestartAttempts;
+        private int _provisioningInProgress;
         private CancellationTokenSource? _restartDelayCancellation;
         private CancellationTokenSource? _downloadCancellation;
         private CancellationTokenSource? _networkChangeCancellation;
@@ -205,6 +206,27 @@ namespace PocketMC.Infrastructure.Tunnel
 
         public async Task<PlayitPartnerCreateAgentResult> ConnectWithSetupCodeAsync(string setupCode, CancellationToken token = default)
         {
+            if (Interlocked.CompareExchange(ref _provisioningInProgress, 1, 0) != 0)
+                return PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.AlreadyInProgress);
+            try
+            {
+                return await ConnectWithSetupCodeCoreAsync(setupCode, token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.Cancelled);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _provisioningInProgress, 0);
+            }
+        }
+
+        private async Task<PlayitPartnerCreateAgentResult> ConnectWithSetupCodeCoreAsync(string setupCode, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(setupCode))
+                return PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.InvalidInput);
             LastErrorMessage = null;
 
             if (!_applicationState.IsConfigured)
@@ -216,8 +238,10 @@ namespace PocketMC.Infrastructure.Tunnel
 
             if (!await EnsurePlayitRuntimeAsync(token))
             {
-                return new PlayitPartnerCreateAgentResult { Success = false, ErrorMessage = LastErrorMessage };
+                return PlayitPartnerCreateAgentResult.Failed(token.IsCancellationRequested
+                    ? ProvisioningFailure.Cancelled : ProvisioningFailure.Configuration);
             }
+            token.ThrowIfCancellationRequested();
 
             string playitPath = _applicationState.GetPlayitExecutablePath();
             if (!File.Exists(playitPath))
@@ -244,12 +268,25 @@ namespace PocketMC.Infrastructure.Tunnel
                 return result;
             }
 
-            SavePartnerConnection(
-                result.Response.AgentId,
-                result.Response.AgentSecretKey,
-                result.Response.AccountId,
-                result.Response.ConnectedEmail,
-                agentVersion.ToString());
+            // A successful response is authoritative even if cancellation arrived
+            // afterward. Persist the credentials so retries cannot create duplicates.
+            try
+            {
+                SavePartnerConnection(
+                    result.Response.AgentId,
+                    result.Response.AgentSecretKey,
+                    result.Response.AccountId,
+                    result.Response.ConnectedEmail,
+                    agentVersion.ToString());
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("Playit agent was provisioned but saving credentials failed ({FailureType}); request {RequestId}.", ex.GetType().Name, result.CorrelationId);
+                var failure = PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.OutcomeUnknown, result.CorrelationId);
+                LastErrorMessage = failure.ErrorMessage;
+                _stateMachine.TransitionTo(PlayitAgentState.Error);
+                return failure;
+            }
 
             Stop();
             _manualStopRequested = false;
@@ -510,19 +547,21 @@ namespace PocketMC.Infrastructure.Tunnel
 
         private void SavePartnerConnection(string agentId, string agentSecretKey, long? accountId, string? connectedEmail, string agentVersion)
         {
-            var settings = _settingsManager.Load();
-            settings.PlayitPartnerConnection = new PlayitPartnerConnection
+            var settings = _settingsManager.Update(current =>
             {
-                AgentId = agentId,
-                AgentSecretKey = agentSecretKey,
-                AccountId = accountId,
-                ConnectedEmail = connectedEmail,
-                Platform = "windows",
-                AgentVersion = agentVersion,
-                ConnectedAtUtc = DateTimeOffset.UtcNow
-            };
+                current.PlayitPartnerConnection = new PlayitPartnerConnection
+                {
+                    AgentId = agentId,
+                    AgentSecretKey = agentSecretKey,
+                    AccountId = accountId,
+                    ConnectedEmail = connectedEmail,
+                    Platform = "windows",
+                    AgentVersion = agentVersion,
+                    ConnectedAtUtc = DateTimeOffset.UtcNow
+                };
 
-            _settingsManager.Save(settings);
+                return current;
+            });
             _applicationState.ApplySettings(settings);
         }
 

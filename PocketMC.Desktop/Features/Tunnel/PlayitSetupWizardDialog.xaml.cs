@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.Extensions.Logging;
 using PocketMC.Application.Interfaces;
@@ -25,6 +26,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         private int _currentStep = 1;
         private int _closeRequested;
         private bool _isConnecting;
+        private CancellationTokenSource? _connectCancellation;
 
         private readonly Border[] _stepDots;
         private readonly StackPanel[] _stepPanels;
@@ -46,26 +48,19 @@ namespace PocketMC.Desktop.Features.Tunnel
             _stepDots = new[] { StepDot1, StepDot2 };
             _stepPanels = new[] { Step1Panel, Step2Panel };
 
-            _playitAgentService.OnStateChanged += OnAgentStateChanged;
-
-            Unloaded += OnUnloaded;
-            UpdateStepVisuals();
-        }
-
-        private void OnUnloaded(object sender, RoutedEventArgs e)
-        {
-            _playitAgentService.OnStateChanged -= OnAgentStateChanged;
-        }
-
-        private void OnAgentStateChanged(object? sender, PlayitAgentState state)
-        {
-            Dispatcher.BeginInvoke(new Action(() =>
+            // Keep the native dialog cancel contract while idle. During provisioning
+            // Escape must cancel the operation, not let WPF close the dialog before
+            // the client determines whether the one-use setup code was submitted.
+            PreviewKeyDown += OnPreviewKeyDown;
+            Closing += (_, e) =>
             {
-                if (state == PlayitAgentState.Connected)
+                if (_isConnecting && !SetupCompleted)
                 {
-                    ShowConnectSuccess();
+                    e.Cancel = true;
+                    _connectCancellation?.Cancel();
                 }
-            }));
+            };
+            UpdateStepVisuals();
         }
 
         // --- Step Navigation ---
@@ -103,9 +98,9 @@ namespace PocketMC.Desktop.Features.Tunnel
             // Update title
             TxtStepTitle.Text = _currentStep switch
             {
-                1 => "Get your Setup Code",
-                2 => "Paste Code & Connect",
-                _ => "Setup"
+                1 => L.T("Get your Setup Code"),
+                2 => L.T("Paste Code & Connect"),
+                _ => L.T("Setup")
             };
 
             // Show/hide nav buttons
@@ -129,9 +124,33 @@ namespace PocketMC.Desktop.Features.Tunnel
             }
         }
 
+        private void OnPreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Escape || !_isConnecting) return;
+            e.Handled = true;
+            _connectCancellation?.Cancel();
+        }
+
         private void BtnCancel_Click(object sender, RoutedEventArgs e)
         {
+            if (_isConnecting)
+            {
+                _connectCancellation?.Cancel();
+                return;
+            }
             RequestClose();
+        }
+
+        private void BtnStandalonePlayit_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = "https://playit.gg/download", UseShellExecute = true });
+            }
+            catch (Exception)
+            {
+                ShowConnectError("Open playit.gg/download in your browser to use standalone Playit.");
+            }
         }
 
         // --- Step 1: Open Setup Page ---
@@ -176,7 +195,10 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if (_isConnecting) return;
             _isConnecting = true;
-
+            using var cancellation = new CancellationTokenSource();
+            _connectCancellation = cancellation;
+            BtnCancel.IsCancel = false;
+            BtnPrevStep.IsEnabled = false;
             BtnWizardConnect.IsEnabled = false;
             TxtWizardSetupCode.IsEnabled = false;
             TxtConnectStatus.Visibility = Visibility.Collapsed;
@@ -186,42 +208,42 @@ namespace PocketMC.Desktop.Features.Tunnel
             try
             {
                 PlayitPartnerCreateAgentResult result =
-                    await _playitAgentService.ConnectWithSetupCodeAsync(setupCode);
+                    await _playitAgentService.ConnectWithSetupCodeAsync(setupCode, cancellation.Token);
 
                 if (result.Success)
                 {
-                    TxtConnectingStatus.Text = L.T("Agent connected! Closing...");
-                    // Give the agent state change event a moment to fire
-                    await Task.Delay(1500);
+                    TxtWizardSetupCode.Clear();
+                    TxtConnectingStatus.Text = L.T("Agent linked! Closing...");
                     ShowConnectSuccess();
                 }
                 else
                 {
-                    ShowConnectError(result.ErrorMessage ?? "Could not provision the Playit agent.");
+                    if (result.Failure is ProvisioningFailure.SetupCodeRejected or ProvisioningFailure.OutcomeUnknown)
+                        TxtWizardSetupCode.Clear();
+                    ShowConnectError(result.ErrorMessage ?? "Could not provision the Playit agent.", result.CorrelationId);
                 }
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Playit setup wizard connect failed.");
-                string msg = ex is HttpRequestException or System.Net.Sockets.SocketException
-                    ? "Unable to reach Playit provisioning services. Please check your internet connection and try again."
-                    : (ex.Message.Contains("http://", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("https://", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains(".com", StringComparison.OrdinalIgnoreCase)
-                        ? "Could not reach Playit provisioning servers. Please check your connection."
-                        : ex.Message);
-                ShowConnectError(msg);
+                _logger.LogWarning("Playit setup failed ({FailureType}).", ex.GetType().Name);
+                TxtWizardSetupCode.Clear();
+                ShowConnectError(PlayitPartnerCreateAgentResult.Failed(ProvisioningFailure.OutcomeUnknown).ErrorMessage!);
             }
             finally
             {
                 _isConnecting = false;
+                _connectCancellation = null;
+                BtnCancel.IsCancel = true;
+                BtnPrevStep.IsEnabled = true;
                 BtnWizardConnect.IsEnabled = true;
                 TxtWizardSetupCode.IsEnabled = true;
             }
         }
 
-        private void ShowConnectError(string message)
+        private void ShowConnectError(string message, string? correlationId = null)
         {
             ConnectingPanel.Visibility = Visibility.Collapsed;
-            TxtConnectStatus.Text = L.T(message);
+            TxtConnectStatus.Text = L.T(message) + (correlationId == null ? string.Empty : $"\n{L.T("Reference ID")}: {correlationId}");
             TxtConnectStatus.Foreground = Brushes.Orange;
             TxtConnectStatus.Visibility = Visibility.Visible;
         }
@@ -232,7 +254,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             SetupCompleted = true;
 
             ConnectingPanel.Visibility = Visibility.Collapsed;
-            TxtConnectStatus.Text = L.T("✓ Agent connected successfully!");
+            TxtConnectStatus.Text = L.T("✓ Agent linked successfully!");
             TxtConnectStatus.Foreground = Brushes.LimeGreen;
             TxtConnectStatus.Visibility = Visibility.Visible;
 
@@ -251,9 +273,9 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         private void RequestClose()
         {
+            if (_isConnecting && !SetupCompleted) { _connectCancellation?.Cancel(); return; }
             if (Interlocked.Exchange(ref _closeRequested, 1) != 0) return;
-            DialogResult = true;
-            Close();
+            DialogResult = SetupCompleted;
         }
     }
 }
