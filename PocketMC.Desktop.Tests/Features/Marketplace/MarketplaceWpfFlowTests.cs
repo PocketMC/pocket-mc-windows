@@ -35,64 +35,6 @@ using Xunit;
 
 namespace PocketMC.Desktop.Tests.Features.Marketplace;
 
-internal static class SharedWpfStaHost
-{
-    private static readonly Lazy<Dispatcher> DispatcherLazy = new(CreateStaDispatcher);
-
-    private static Dispatcher CreateStaDispatcher()
-    {
-        var ready = new ManualResetEventSlim(false);
-        Dispatcher? dispatcher = null;
-
-        var thread = new Thread(() =>
-        {
-            dispatcher = Dispatcher.CurrentDispatcher;
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
-
-            if (System.Windows.Application.Current == null)
-            {
-                _ = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            }
-
-            var resources = System.Windows.Application.Current!.Resources;
-            if (!resources.Contains("BoolToVis"))
-            {
-                resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ThemesDictionary { Theme = Wpf.Ui.Appearance.ApplicationTheme.Dark });
-                resources.MergedDictionaries.Add(new Wpf.Ui.Markup.ControlsDictionary());
-                resources["BoolToVis"] = new BooleanToVisibilityConverter();
-            }
-
-            ready.Set();
-            Dispatcher.Run();
-        });
-
-        thread.IsBackground = true;
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        ready.Wait();
-        return dispatcher!;
-    }
-
-    public static Task RunAsync(Func<Task> action)
-    {
-        var dispatcher = DispatcherLazy.Value;
-        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        dispatcher.BeginInvoke(new Action(async () =>
-        {
-            try
-            {
-                await action();
-                tcs.TrySetResult();
-            }
-            catch (Exception ex)
-            {
-                tcs.TrySetException(ex);
-            }
-        }));
-        return tcs.Task;
-    }
-}
-
 public sealed class MarketplaceWpfFlowTests : IDisposable
 {
     private readonly string _tempRoot = Path.Combine(Path.GetTempPath(), "pmc-wpf-flow-" + Guid.NewGuid().ToString("N"));

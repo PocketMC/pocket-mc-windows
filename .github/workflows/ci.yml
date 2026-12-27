@@ -40,4 +40,5 @@ jobs:
         run: dotnet build PocketMC.Desktop.sln -c Debug --no-restore -p:Version=${{ steps.config.outputs.version }}
 
       - name: Test
-        run: dotnet test PocketMC.Desktop.sln -c Debug --no-build --no-restore
+        timeout-minutes: 12
+        run: dotnet test PocketMC.Desktop.sln -c Debug --no-build --no-restore --blame-hang-timeout 3m --blame-hang-dump-type none
