@@ -35,6 +35,9 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 
         await orchestrator.EnsureTunnelFlowAsync(vm);
 
+        // Starting and Online events can each resolve after the previous dialog is dismissed.
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
         dialogs.Verify(d => d.ShowDialogAsync(It.IsAny<string>(),
             It.Is<string>(message => !message.Contains("https://") && message.Contains("local network")),
             DialogType.Information, false, It.IsAny<string>(), null, null,
@@ -43,6 +46,13 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
         dialogs.Verify(d => d.ShowMessage(It.IsAny<string>(), It.IsAny<string>(), DialogType.Warning), Times.Never);
         Assert.False(vm.HasTunnelAddress);
         Assert.False(vm.IsTunnelResolving);
+        // Changed transport evidence should produce a fresh notice, not suppress it forever.
+        string changedTransport = string.IsNullOrEmpty(transport) ? "transport=nethernet" : "";
+        workspace.WriteServerProperties(metadata.Id, "server-port=19132\n" + changedTransport);
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+        dialogs.Verify(d => d.ShowDialogAsync(It.IsAny<string>(), It.IsAny<string>(),
+            DialogType.Information, false, It.IsAny<string>(), null, null, It.IsAny<string>(),
+            PocketMC.Infrastructure.Tunnel.BedrockTunnelCompatibility.SetupGuide), Times.Exactly(2));
     }
 
     [Fact]

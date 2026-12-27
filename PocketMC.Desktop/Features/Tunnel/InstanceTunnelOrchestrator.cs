@@ -43,6 +43,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         private readonly ISimpleVoiceChatDetector _voiceChatDetector;
 
         private readonly HashSet<Guid> _resolutionsInFlight = new();
+        private readonly Dictionary<Guid, (string? Path, int Port, string? Reason)> _bedrockNotices = new();
         private readonly object _lock = new();
 
         public InstanceTunnelOrchestrator(
@@ -81,6 +82,7 @@ namespace PocketMC.Desktop.Features.Tunnel
 
             if (hasCustomAddress)
             {
+                ClearBedrockNotice(vm.Id);
                 string customAddress = metadata.CustomTunnelAddress!.Trim();
                 _applicationState.SetTunnelAddress(vm.Id, customAddress);
                 _dispatcher.Invoke(() =>
@@ -154,9 +156,15 @@ namespace PocketMC.Desktop.Features.Tunnel
                             vm.NumericTunnelAddress = null;
                             vm.SetPortIssue(L.T("Bedrock transport"), resolution.ErrorMessage ?? string.Empty);
                         });
-                        await HandleResolutionErrorAsync(vm.Name, request, resolution);
+                        // Starting and Online notifications can each resolve sequentially. Keep the
+                        // status badge current, but show the same setup notice only once per condition.
+                        if (ShouldShowBedrockNotice(vm.Id, request, resolution.ErrorMessage))
+                            await HandleResolutionErrorAsync(vm.Name, request, resolution);
                         break;
                     }
+                    if (BedrockTunnelCompatibility.IsBds(request))
+                        ClearBedrockNotice(vm.Id);
+
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found)
                     {
                         if (!string.IsNullOrWhiteSpace(resolution.PublicAddress))
@@ -753,6 +761,25 @@ namespace PocketMC.Desktop.Features.Tunnel
             {
                 ApplySimpleVoiceChatTunnel(metadata, request, resolution, isBeforeStart: false);
             }
+        }
+
+        private bool ShouldShowBedrockNotice(Guid instanceId, PortCheckRequest request, string? reason)
+        {
+            var notice = (request.InstancePath, request.Port, reason);
+            lock (_lock)
+            {
+                if (_bedrockNotices.TryGetValue(instanceId, out var previous) && previous == notice)
+                    return false;
+
+                _bedrockNotices[instanceId] = notice;
+                return true;
+            }
+        }
+
+        private void ClearBedrockNotice(Guid instanceId)
+        {
+            lock (_lock)
+                _bedrockNotices.Remove(instanceId);
         }
 
         private async Task HandleResolutionErrorAsync(string instanceName, PortCheckRequest request, TunnelResolutionResult resolution)
