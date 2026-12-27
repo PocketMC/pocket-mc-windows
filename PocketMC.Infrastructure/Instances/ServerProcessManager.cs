@@ -83,6 +83,8 @@ public class ServerProcessManager
 
         if (_historicalProcesses.TryRemove(meta.Id, out var oldProcess) && !ReferenceEquals(oldProcess, serverProcess))
         {
+            serverProcess.PreviousCrashAnalysis = oldProcess.LastCrashAnalysis;
+            serverProcess.PaperclipRepairAttempted = oldProcess.LastCrashAnalysis?.Category == CrashCategory.PaperclipCacheIntegrity && oldProcess.PaperclipRepairAttempted;
             oldProcess.Dispose();
         }
 

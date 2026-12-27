@@ -64,6 +64,7 @@ public partial class ServerCrashDialogWindow : FluentWindow
             CrashCategory.MissingMod => L.T("Missing Mod"),
             CrashCategory.MixinConflict => L.T("Mixin Collision"),
             CrashCategory.OutOfMemory => L.T("Out of Memory"),
+            CrashCategory.PaperclipCacheIntegrity => L.T("Paperclip Download"),
             CrashCategory.JavaRuntime => L.T("Java Exception"),
             CrashCategory.BedrockScript => L.T("Bedrock Error"),
             CrashCategory.PocketMineFatal => L.T("PocketMine Crash"),

@@ -367,6 +367,11 @@ public class ServerLifecycleService : IServerLifecycleService, IDisposable
         if (meta == null || !meta.EnableAutoRestart) return;
 
         var proc = _processManager.GetProcess(instanceId);
+        if (proc?.LastCrashAnalysis?.Category == CrashCategory.PaperclipCacheIntegrity)
+        {
+            _notificationService.ShowInformation("Auto-Restart Paused", L.T("Paperclip rejected a download. Start manually to retry after checking your connection."));
+            return;
+        }
         if (proc?.LastCrashAnalysis?.IsFatalModConfigurationError == true)
         {
             _logger.LogInformation("Auto-restart skipped for '{ServerName}' due to fatal mod/dependency configuration error.", meta.Name);

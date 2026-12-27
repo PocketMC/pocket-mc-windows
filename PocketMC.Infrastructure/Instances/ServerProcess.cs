@@ -36,6 +36,7 @@ public class ServerProcess : IServerProcess, IDisposable
     private static readonly Regex PlayerCountRegex = new(@"There are (\d+) of a max", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     private Process? _process;
+    private TaskCompletionSource<Task>? _streamReadersReady;
     private readonly JobObject _jobObject;
     private readonly ServerLaunchConfigurator _launchConfigurator;
     private readonly PlayerListParser _playerListParser;
@@ -83,6 +84,8 @@ public class ServerProcess : IServerProcess, IDisposable
     public DateTime? LastPlayerListUpdatedUtc { get; private set; }
     public string? CrashContext { get; private set; }
     public CrashAnalysisResult? LastCrashAnalysis { get; private set; }
+    internal CrashAnalysisResult? PreviousCrashAnalysis { get; set; }
+    internal bool PaperclipRepairAttempted { get; set; }
     public DateTime? StartTime { get; private set; }
     private readonly ConcurrentDictionary<string, string> _playerGamemodes = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyDictionary<string, string> PlayerGamemodes => _playerGamemodes;
@@ -146,11 +149,25 @@ public class ServerProcess : IServerProcess, IDisposable
                 onStateChange: s => SetState(s),
                 cancellationToken: _startupCts.Token);
 
+            if (PaperclipCacheRecovery.ShouldAttempt(PreviousCrashAnalysis, PaperclipRepairAttempted))
+            {
+                PaperclipRepairAttempted = true;
+                int jarIndex = psi.ArgumentList.IndexOf("-jar");
+                if (jarIndex >= 0 && jarIndex + 1 < psi.ArgumentList.Count &&
+                    !psi.ArgumentList.Any(arg => arg.StartsWith("-DbundlerRepoDir", StringComparison.Ordinal)))
+                {
+                    string recovery = await Task.Run(() => PaperclipCacheRecovery.RepairWhileStopped(
+                        workingDir, psi.ArgumentList[jarIndex + 1], PreviousCrashAnalysis!.PaperclipCacheFile!,
+                        () => !_intentionalStop && (_process == null || _process.HasExited)));
+                    AppendOutput(recovery);
+                }
+            }
             lock (_launchLock)
             {
                 _startupCts.Token.ThrowIfCancellationRequested();
                 if (_intentionalStop) throw new OperationCanceledException(_startupCts.Token);
                 SetState(ServerState.Starting);
+                _streamReadersReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
                 _process.Exited += OnProcessExited;
                 _operations.SetRunning(WorkingDirectory, true);
@@ -161,8 +178,9 @@ public class ServerProcess : IServerProcess, IDisposable
             try { _jobObject.AddProcess(_process.Handle); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to assign process to job object."); }
 
-            _ = Task.Run(() => ReadStreamAsync(_process.StandardOutput, false));
-            _ = Task.Run(() => ReadStreamAsync(_process.StandardError, true));
+            _streamReadersReady!.TrySetResult(Task.WhenAll(
+                Task.Run(() => ReadStreamAsync(_process.StandardOutput, false)),
+                Task.Run(() => ReadStreamAsync(_process.StandardError, true))));
         }
         catch (OperationCanceledException)
         {
@@ -568,10 +586,17 @@ public class ServerProcess : IServerProcess, IDisposable
         OnOnlinePlayersUpdated?.Invoke(snapshot, updatedAt);
     }
 
-    private void OnProcessExited(object? sender, EventArgs e)
+    private async void OnProcessExited(object? sender, EventArgs e)
     {
-        _operations.SetRunning(WorkingDirectory, false);
         int exitCode = _process?.ExitCode ?? -1;
+        // Fast failures can exit before the stderr reader sees the exception.
+        // Bound the drain in case an inherited stream handle remains open.
+        if (State == ServerState.Starting && !_intentionalStop && _streamReadersReady != null)
+        {
+            try { await _streamReadersReady.Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+        }
+        _operations.SetRunning(WorkingDirectory, false);
         var snapshotLines = _outputBuffer.ToArray();
 
         var crashContext = new ServerCrashContext(
@@ -584,6 +609,8 @@ public class ServerProcess : IServerProcess, IDisposable
             snapshotLines);
 
         var analysis = ServerCrashDetector.Analyze(crashContext);
+        if (analysis.Category == CrashCategory.PaperclipCacheIntegrity && PaperclipRepairAttempted)
+            analysis.Summary = "The verified Paperclip download failed again. Automatic recovery is paused. Check network stability, disk space, and Mojang download access before starting manually; never use an unverified replacement.";
         LastCrashAnalysis = analysis;
 
         if (analysis.IsCrash)

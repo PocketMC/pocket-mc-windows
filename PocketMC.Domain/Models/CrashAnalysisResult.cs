@@ -18,7 +18,8 @@ public enum CrashCategory
     ServerTickException,
     StartupAborted,
     ProcessExitError,
-    Unknown
+    Unknown,
+    PaperclipCacheIntegrity
 }
 
 /// <summary>
@@ -32,6 +33,7 @@ public class CrashAnalysisResult
     public string Summary { get; set; } = string.Empty;
     public string FullLogContext { get; set; } = string.Empty;
     public string? CrashReportPath { get; set; }
+    public string? PaperclipCacheFile { get; set; }
     public int ExitCode { get; set; }
 
     /// <summary>

@@ -40,6 +40,22 @@ public static class ServerCrashDetector
 
         var lines = context.OutputBufferLines ?? Array.Empty<string>();
 
+        // Paperclip fails before Minecraft itself starts. Diagnose its exact
+        // download integrity exception before generic Java exception matching.
+        string? cacheFile = PaperclipCacheRecovery.FindFailedFile(context);
+        if (cacheFile != null)
+        {
+            return new CrashAnalysisResult
+            {
+                IsCrash = true,
+                Category = CrashCategory.PaperclipCacheIntegrity,
+                PaperclipCacheFile = cacheFile,
+                Title = "Paperclip download integrity check failed",
+                Summary = "Paperclip rejected its cached Minecraft jar. Start once to retry the verified download. If this repeats, check network stability, available disk space, and access to Mojang's download service. Do not download an unverified replacement.",
+                FullLogContext = string.Join(Environment.NewLine, lines),
+                ExitCode = context.ExitCode
+            };
+        }
         // 2. Layer 1: Disk Crash Reports (Most Authoritative Proof)
         var diskReport = CheckDiskCrashReports(context.WorkingDirectory, context.ProcessStartTime);
         if (diskReport != null)
