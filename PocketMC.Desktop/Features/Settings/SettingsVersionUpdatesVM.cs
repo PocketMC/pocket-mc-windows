@@ -26,6 +26,7 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
     private readonly ApplicationState _applicationState;
     private readonly SettingsManager _settingsManager;
     private string _serverDir;
+    private string? _detectedLoaderVersion;
 
     private MinecraftVersion? _selectedTargetVersion;
     private ModLoaderVersion? _selectedTargetLoaderVersion;
@@ -79,7 +80,10 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
     public ICommand ApplyLoaderUpdateCommand { get; }
 
     public string CurrentServerVersion => _metadata.MinecraftVersion;
-    public string CurrentLoaderVersion => _metadata.LoaderVersion ?? "Unknown";
+    private string? CurrentLoaderVersionId => string.IsNullOrWhiteSpace(_metadata.LoaderVersion)
+        ? _detectedLoaderVersion
+        : _metadata.LoaderVersion.Trim();
+    public string CurrentLoaderVersion => CurrentLoaderVersionId ?? L.T("Not detected");
     public string CurrentServerType => _metadata.ServerType;
     public bool IsUpdateSupported => !_metadata.IsModpack;
 
@@ -222,7 +226,7 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
 
     private bool IsLoaderChangeSelected =>
         !string.IsNullOrWhiteSpace(TargetLoaderVersionId) &&
-        !string.Equals(CurrentLoaderVersion, TargetLoaderVersionId, StringComparison.OrdinalIgnoreCase);
+        !string.Equals(CurrentLoaderVersionId, TargetLoaderVersionId, StringComparison.OrdinalIgnoreCase);
 
     public bool IsUpdateProgressVisible { get => _isUpdateProgressVisible; set => SetProperty(ref _isUpdateProgressVisible, value); }
     public bool IsUpdateProgressIndeterminate { get => _isUpdateProgressIndeterminate; set => SetProperty(ref _isUpdateProgressIndeterminate, value); }
@@ -239,6 +243,8 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
         }
 
         _serverDir = newDir;
+        _detectedLoaderVersion = null;
+        OnPropertyChanged(nameof(CurrentLoaderVersion));
         _ = LoadTargetVersionsAsync();
     }
 
@@ -257,6 +263,19 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
 
         try
         {
+            if (string.IsNullOrWhiteSpace(_metadata.LoaderVersion))
+            {
+                string directory = _serverDir;
+                string serverType = CurrentServerType;
+                string mcVersion = CurrentServerVersion;
+                string? detected = await Task.Run(() => InstalledLoaderVersionDetector.TryDetect(directory, serverType, mcVersion));
+                if (_serverDir == directory && CurrentServerType == serverType && CurrentServerVersion == mcVersion)
+                {
+                    _detectedLoaderVersion = detected;
+                    OnPropertyChanged(nameof(CurrentLoaderVersion));
+                }
+            }
+
             IReadOnlyList<MinecraftVersion> targets = await _versionTargetService.GetAvailableTargetVersionsAsync(_metadata);
 
             _suppressLoaderReload = true;
@@ -342,7 +361,7 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
                 TargetLoaderVersions.Add(build);
             }
 
-            SelectedTargetLoaderVersion = TargetLoaderVersions.FirstOrDefault(build => string.Equals(build.Version, CurrentLoaderVersion, StringComparison.OrdinalIgnoreCase))
+            SelectedTargetLoaderVersion = TargetLoaderVersions.FirstOrDefault(build => string.Equals(build.Version, CurrentLoaderVersionId, StringComparison.OrdinalIgnoreCase))
                 ?? TargetLoaderVersions.FirstOrDefault();
         }
         catch (Exception ex)
@@ -384,7 +403,8 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
 
     private async Task ApplyLoaderUpdateAsync()
     {
-        string targetLoaderVersion = SelectedTargetLoaderVersion != null ? TargetLoaderVersionId.Trim() : CurrentLoaderVersion;
+        if (SelectedTargetLoaderVersion == null || string.IsNullOrWhiteSpace(TargetLoaderVersionId)) return;
+        string targetLoaderVersion = TargetLoaderVersionId.Trim();
         string targetMcVersion = string.IsNullOrWhiteSpace(TargetMinecraftVersion) ? CurrentServerVersion : TargetMinecraftVersion;
 
         DialogResult confirm = await _dialogService.ShowDialogAsync(
@@ -433,6 +453,7 @@ public sealed class SettingsVersionUpdatesVM : ViewModelBase
 
             _metadata.MinecraftVersion = result.UpdatedMetadata.MinecraftVersion;
             _metadata.LoaderVersion = result.UpdatedMetadata.LoaderVersion;
+            _detectedLoaderVersion = null;
             OnPropertyChanged(nameof(CurrentServerVersion));
             OnPropertyChanged(nameof(CurrentLoaderVersion));
             UpdateProgressValue = 100;

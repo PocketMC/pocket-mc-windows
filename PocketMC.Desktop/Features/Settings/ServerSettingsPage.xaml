@@ -573,10 +573,6 @@
                                                                    FontSize="22" FontWeight="SemiBold" 
                                                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" 
                                                                    VerticalAlignment="Bottom"/>
-                                                        <TextBlock Text="{loc:Tr 'Loader'}" 
-                                                                   FontSize="12" 
-                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" 
-                                                                   VerticalAlignment="Bottom" Margin="8,0,0,2"/>
                                                     </StackPanel>
                                                 </StackPanel>
 
