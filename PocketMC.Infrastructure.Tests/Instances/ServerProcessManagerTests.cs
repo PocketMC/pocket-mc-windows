@@ -1,3 +1,6 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using PocketMC.Infrastructure.Instances;
 using PocketMC.Infrastructure.Tests.TestSupport.Fixtures;
 using PocketMC.Domain.Models;
@@ -7,6 +10,40 @@ namespace PocketMC.Infrastructure.Tests.Instances;
 
 public class ServerProcessManagerTests
 {
+    [Fact]
+    public async Task DrainStartupOutputAsync_WaitsForFastExitReaderCompletion()
+    {
+        var ready = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var drain = ServerProcess.DrainStartupOutputAsync(ready.Task, TimeSpan.FromSeconds(2), NullLogger.Instance);
+        Assert.False(drain.IsCompleted);
+        ready.SetResult(read.Task);
+        Assert.False(drain.IsCompleted);
+        read.SetResult();
+        await drain;
+    }
+
+    [Fact]
+    public async Task DrainStartupOutputAsync_ReaderFaultLogsAndDoesNotEscapeExitHandler()
+    {
+        var mock = new Mock<ILogger>();
+        var failure = new IOException("synthetic reader fault");
+        await ServerProcess.DrainStartupOutputAsync(Task.FromResult(Task.FromException(failure)),
+            TimeSpan.FromSeconds(2), mock.Object);
+        mock.Verify(logger => logger.Log(LogLevel.Warning, It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(), failure, It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DrainStartupOutputAsync_TimeoutLogsAndDoesNotBlockExitHandler()
+    {
+        var mock = new Mock<ILogger>();
+        var ready = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await ServerProcess.DrainStartupOutputAsync(ready.Task, TimeSpan.FromMilliseconds(20), mock.Object);
+        mock.Verify(logger => logger.Log(LogLevel.Debug, It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(), It.IsAny<TimeoutException>(), It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+    }
+
     [Theory]
     [InlineData(10, 0, 10)]
     [InlineData(10, 1, 20)]

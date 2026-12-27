@@ -437,6 +437,14 @@
                                             </Grid>
 
                                             <StackPanel Margin="0,16,0,0"
+                                                        Visibility="{Binding IsBedrockDedicatedSettings, Converter={StaticResource VisibleIfTrue}}">
+                                                <TextBlock Text="{loc:Tr 'Bedrock online play'}" Style="{StaticResource SettingsHeader}" Margin="0,0,0,4"/>
+                                                <TextBlock Text="{loc:Tr 'Set up a free NetherNet tunnel for Bedrock Dedicated Server. Stop the server before enabling this experimental feature.'}"
+                                                           FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                                <ui:Button Content="{Binding BedrockOnlinePlayLabel}" Command="{Binding EnableBedrockOnlinePlayCommand}" HorizontalAlignment="Left"/>
+                                            </StackPanel>
+
+                                            <StackPanel Margin="0,16,0,0"
                                                         Visibility="{Binding General.AutoCreatePlayitTunnel, Converter={StaticResource InvertedVisibilityConverter}}">
                                                 <TextBlock Text="{loc:Tr 'Custom Public Address (Optional)'}" Style="{StaticResource SettingsHeader}" Margin="0,0,0,4"/>
                                                 <TextBlock Text="{loc:Tr 'Shown on the Dashboard when set. Leave blank to use an existing Playit tunnel on this port or play LAN.'}"
@@ -573,10 +581,6 @@
                                                                    FontSize="22" FontWeight="SemiBold" 
                                                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" 
                                                                    VerticalAlignment="Bottom"/>
-                                                        <TextBlock Text="{loc:Tr 'Loader'}" 
-                                                                   FontSize="12" 
-                                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" 
-                                                                   VerticalAlignment="Bottom" Margin="8,0,0,2"/>
                                                     </StackPanel>
                                                 </StackPanel>
 

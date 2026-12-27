@@ -17,7 +17,7 @@ public sealed class ServerConsolePageArchitectureTests
         Assert.Contains("string instancePath", source);
         Assert.Contains("InstanceMetadata metadata,\n            string instancePath", normalizedSource);
         Assert.Contains("if (_serverProcess != null)", source);
-        Assert.Contains("_serverProcess.OnOutputLine", source);
+        Assert.Contains("_serverProcess.SubscribeConsoleOutput", source);
         Assert.Contains("IsReadOnlySessionLog", source);
     }
 

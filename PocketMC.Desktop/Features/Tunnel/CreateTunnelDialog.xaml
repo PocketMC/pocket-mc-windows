@@ -57,9 +57,12 @@
                           SelectedIndex="0"
                           MinHeight="36">
                     <ComboBoxItem Content="{loc:Tr 'Minecraft Java'}" Tag="minecraft-java"/>
-                    <ComboBoxItem Content="{loc:Tr 'Minecraft Bedrock'}" Tag="minecraft-bedrock"/>
+                    <ComboBoxItem Content="{loc:Tr 'Minecraft Bedrock (RakNet)'}" Tag="minecraft-bedrock"/>
                 </ComboBox>
 
+                <TextBlock Text="{loc:Tr 'Minecraft Bedrock (RakNet) is only for a compatible server. For Bedrock Dedicated Server using NetherNet, stop the server and enable Bedrock Online Play (Beta) in Server Settings.'}"
+                           TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                 <!-- Local Port -->
                 <TextBlock Text="{loc:Tr 'Local Port'}"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" FontWeight="SemiBold" FontSize="13"

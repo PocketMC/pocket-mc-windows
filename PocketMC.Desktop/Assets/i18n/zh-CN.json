@@ -188,6 +188,8 @@
     "Auto-Restart Paused": "自动重启已暂停",
     "Auto-Update": "自动更新",
     "Auto-scroll": "自动滚动",
+    "Hide automatic player-list polling": "隐藏自动玩家列表查询",
+    "Hide automatic list commands and responses; manual commands remain visible.": "隐藏自动列表命令及其响应；仍显示手动命令。",
     "Auto-start server at PocketMC startup": "PocketMC 启动时自动启动服务器",
     "Automated Backups": "自动备份",
     "Automated Data Retention": "自动数据保留",
@@ -801,6 +803,11 @@
     "Gold": "金色",
     "Google Gemini": "Google Gemini",
     "Got It": "明白了",
+    "Not detected": "未检测到",
+    "Bedrock online play": "基岩版在线联机",
+    "Automatic Playit setup was skipped because this server may need NetherNet. This does not affect server startup or local network access.": "此服务器可能需要 NetherNet，因此已跳过 Playit 自动配置。服务器启动和局域网访问不受影响。",
+    "To invite friends over the internet, follow Playit's setup guide. Your server settings and existing tunnels are unchanged.": "如需邀请互联网上的好友，请参阅 Playit 配置指南。服务器设置和现有隧道均未更改。",
+    "Open Playit NetherNet setup guide": "打开 Playit NetherNet 配置指南",
     "Got it": "明白了",
     "Grants access to all current and future server instances.": "授予访问所有当前及未来服务器实例的权限。",
     "Grants permission to browse, upload, and modify the server files directly.": "授予直接浏览、上传和修改服务器文件的权限。",
@@ -2063,5 +2070,15 @@
     "✗ Failed": "✗ 失败",
     "✗ Failed: {0}": "✗ 失败：{0}",
     "❌ Failed to generate bundle: {0}": "❌ 生成捆绑包失败：{0}"
-  }
+  },
+    "Reconfigure Bedrock Online Play (Beta)": "重新配置基岩版在线联机（测试版）",
+    "Enable Bedrock Online Play (Beta)": "启用基岩版在线联机（测试版）",
+    "Set up a free NetherNet tunnel for Bedrock Dedicated Server. Stop the server before enabling this experimental feature.": "为基岩版专用服务器配置免费 NetherNet 隧道。启用此实验功能前请停止服务器。",
+    "Stop the server and save any settings before enabling Bedrock online play.": "启用基岩版在线联机前，请停止服务器并保存设置。",
+    "Enable automatic Playit tunnel generation and save your settings first.": "请先启用 Playit 自动隧道生成并保存设置。",
+    "Choose a valid server port first.": "请先选择有效的服务器端口。",
+    "Enable (Beta)": "启用（测试版）",
+    "Enable experimental NetherNet online play for this server? PocketMC will back up server.properties and set both TCP and UDP to the saved server port. When you start this server, it may create a free public Playit tunnel. Your authentication, worlds, and existing tunnels will not be changed.": "为此服务器启用实验性 NetherNet 在线联机？PocketMC 将备份 server.properties，并将 TCP 和 UDP 设置为已保存的服务器端口。启动服务器时可能创建免费的 Playit 公共隧道。身份验证、世界和已有隧道不会改变。",
+    "NetherNet is configured. Start the server to create its free Playit tunnel. A backup of server.properties was saved beside the original file.": "NetherNet 已配置。启动服务器以创建免费 Playit 隧道。server.properties 的备份已保存在原文件旁。",
+    "To invite friends over the internet, stop the server and choose Enable Bedrock Online Play (Beta) in Server Settings. Your settings and existing tunnels are unchanged.": "如需邀请好友通过互联网联机，请停止服务器，并在服务器设置中选择启用基岩版在线联机（测试版）。现有设置与隧道保持不变。"
 }

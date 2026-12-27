@@ -15,7 +15,8 @@
         </Grid.RowDefinitions>
 
         <!-- Top bar: Console actions -->
-        <Grid Grid.Row="0" Margin="0,0,0,12">
+        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+        <Grid Margin="0,0,0,6">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>
@@ -87,6 +88,12 @@
                        ToolTip="{loc:Tr 'Generate AI session summary'}"
                        AutomationProperties.Name="{loc:Tr 'Generate AI session summary'}"/>
         </Grid>
+
+            <CheckBox Content="{loc:Tr 'Hide automatic player-list polling'}"
+                      IsChecked="{Binding HidePeriodicListPolling}"
+                      ToolTip="{loc:Tr 'Hide automatic list commands and responses; manual commands remain visible.'}"
+                      AutomationProperties.Name="{loc:Tr 'Hide automatic player-list polling'}" />
+        </StackPanel>
 
         <!-- Console output area -->
         <Grid Grid.Row="1">

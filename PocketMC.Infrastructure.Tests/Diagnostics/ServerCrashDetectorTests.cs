@@ -30,6 +30,16 @@ public class ServerCrashDetectorTests : IDisposable
     }
 
     [Fact]
+    public void Analyze_PaperclipHashFailure_IdentifiesExactVanillaCacheArtifact()
+    {
+        var context = new ServerCrashContext(_testDir, "Paper", ServerState.Starting, false, 1,
+            DateTime.UtcNow.AddSeconds(-2), new[] {
+                "Exception in thread \"main\" java.lang.IllegalStateException: Hash check failed for downloaded file mojang_26.2.jar",
+                "    at io.papermc.paperclip.DownloadContext.download(DownloadContext.java:66)" });
+        var result = ServerCrashDetector.Analyze(context);
+        Assert.Equal("PaperclipCacheIntegrity", result.Category.ToString());
+    }
+    [Fact]
     public void Analyze_IntentionalStop_ReturnsCleanExit()
     {
         var context = new ServerCrashContext(

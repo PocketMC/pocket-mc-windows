@@ -30,6 +30,7 @@ public class ServerProcessManager
     private readonly PlayerListParser _playerListParser;
     private readonly ILogger<ServerProcessManager> _logger;
     private readonly ILoggerFactory _loggerFactory;
+    private readonly PocketMC.Application.Services.Shell.ApplicationState? _applicationState;
     private readonly ConcurrentDictionary<Guid, ServerProcess> _activeProcesses = new();
     private readonly ConcurrentDictionary<Guid, ServerProcess> _historicalProcesses = new();
 
@@ -40,7 +41,8 @@ public class ServerProcessManager
         ServerLaunchConfigurator launchConfigurator,
         PlayerListParser playerListParser,
         ILogger<ServerProcessManager> logger,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        PocketMC.Application.Services.Shell.ApplicationState? applicationState = null)
     {
         _jobObject = jobObject;
         _instanceManager = instanceManager;
@@ -49,6 +51,7 @@ public class ServerProcessManager
         _playerListParser = playerListParser;
         _logger = logger;
         _loggerFactory = loggerFactory;
+        _applicationState = applicationState;
     }
 
     public event Action<Guid, ServerState>? OnInstanceStateChanged;
@@ -73,7 +76,8 @@ public class ServerProcessManager
             _jobObject,
             _launchConfigurator,
             _playerListParser,
-            _loggerFactory.CreateLogger<ServerProcess>());
+            _loggerFactory.CreateLogger<ServerProcess>(),
+            _applicationState?.Settings.ConsoleBufferSize ?? 5000);
 
         if (!_activeProcesses.TryAdd(meta.Id, serverProcess))
         {
@@ -83,6 +87,8 @@ public class ServerProcessManager
 
         if (_historicalProcesses.TryRemove(meta.Id, out var oldProcess) && !ReferenceEquals(oldProcess, serverProcess))
         {
+            serverProcess.PreviousCrashAnalysis = oldProcess.LastCrashAnalysis;
+            serverProcess.PaperclipRepairAttempted = oldProcess.LastCrashAnalysis?.Category == CrashCategory.PaperclipCacheIntegrity && oldProcess.PaperclipRepairAttempted;
             oldProcess.Dispose();
         }
 
@@ -159,7 +165,8 @@ public class ServerProcessManager
             _jobObject,
             _launchConfigurator,
             _playerListParser,
-            _loggerFactory.CreateLogger<ServerProcess>());
+            _loggerFactory.CreateLogger<ServerProcess>(),
+            _applicationState?.Settings.ConsoleBufferSize ?? 5000);
         proc.SetStateForTest(ServerState.Online);
         _activeProcesses[instanceId] = proc;
     }

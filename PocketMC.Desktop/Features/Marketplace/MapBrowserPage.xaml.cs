@@ -183,7 +183,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                 {
                     if (!_results.Any(r => r.Slug == hit.Slug))
                     {
-                        // CurseForge hits carry the project id in Slug; Modrinth has a separate project id.
+                        // Both providers carry a project ID distinct from the display slug.
                         hit.IsInstalled = _isInstalled?.Invoke(UseModrinth ? "Modrinth" : "CurseForge",
                             string.IsNullOrEmpty(hit.ProjectId) ? hit.Slug : hit.ProjectId) ?? false;
                         _results.Add(hit);
@@ -360,9 +360,9 @@ namespace PocketMC.Desktop.Features.Marketplace
         private async void BtnInstall_Click(object sender, RoutedEventArgs e)
         {
             var btn = (Button)sender;
-            string slug = btn.Tag?.ToString() ?? "";
+            string selectedProjectId = btn.Tag?.ToString() ?? "";
 
-            if (btn.DataContext is ModrinthHit hit && (string.IsNullOrEmpty(slug) || hit.Title.Contains("API Error") || hit.Title.Contains("Key Required")))
+            if (btn.DataContext is ModrinthHit hit && (string.IsNullOrEmpty(selectedProjectId) || hit.Title.Contains("API Error") || hit.Title.Contains("Key Required")))
             {
                 ShowCurseForgeApiKeyDialog();
                 return;
@@ -377,7 +377,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                     btn.Content = L.T("Resolving...");
                     try
                     {
-                        bool installed = await OnDataPackInstallRequested(providerName, slug);
+                        bool installed = await OnDataPackInstallRequested(providerName, selectedProjectId);
                         if (installed)
                         {
                             RefreshInstalledStates(providerName);
@@ -391,7 +391,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                 }
                 else
                 {
-                    OnDataPackSelected?.Invoke(providerName, slug);
+                    OnDataPackSelected?.Invoke(providerName, selectedProjectId);
                     _navigationService.NavigateBack();
                 }
                 return;
@@ -413,18 +413,18 @@ namespace PocketMC.Desktop.Features.Marketplace
                 {
                     foreach (var cand in ModrinthService.BuildMinecraftVersionCandidates(mc))
                     {
-                        version = await _modrinth.GetLatestVersionAsync(slug, cand);
+                        version = await _modrinth.GetLatestVersionAsync(selectedProjectId, cand);
                         if (version != null) break;
                     }
                 }
                 else
                 {
-                    version = await _curseForge.GetLatestVersionAsync(slug, mc, "");
+                    version = await _curseForge.GetLatestVersionAsync(selectedProjectId, mc, "");
                 }
 
                 if (version == null || version.Files.Count == 0)
                 {
-                    PocketMC.Desktop.Infrastructure.AppDialog.ShowWarning(L.T("Not Found"), L.T("No compatible world version found on CurseForge."));
+                    PocketMC.Desktop.Infrastructure.AppDialog.ShowWarning(L.T("Not Found"), L.T("No compatible downloadable file was found for this Minecraft version."));
                     btn.IsEnabled = true;
                     btn.Content = L.T("Import");
                     return;
@@ -439,7 +439,7 @@ namespace PocketMC.Desktop.Features.Marketplace
                     string providerName = UseModrinth ? "Modrinth" : "CurseForge";
                     string projectId = !string.IsNullOrWhiteSpace(selectedHit?.ProjectId)
                         ? selectedHit!.ProjectId
-                        : (!string.IsNullOrWhiteSpace(version.ProjectId) ? version.ProjectId : slug);
+                        : (!string.IsNullOrWhiteSpace(version.ProjectId) ? version.ProjectId : selectedProjectId);
                     string displayName = !string.IsNullOrWhiteSpace(selectedHit?.Title)
                         ? selectedHit!.Title
                         : Path.GetFileNameWithoutExtension(file.FileName);

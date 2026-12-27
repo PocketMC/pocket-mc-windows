@@ -5,7 +5,6 @@ using PocketMC.Application.Services.Shell;
 using PocketMC.RemoteControl;
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PocketMC.Application.Interfaces;
@@ -22,14 +21,12 @@ public sealed class RemoteControlApiIntegrationTests : IAsyncLifetime
     private readonly Mock<IServerLifecycleService> _lifecycleMock;
     private readonly RemoteDashboardHost _host;
     private readonly HttpClient _client;
-    private readonly int _port;
 
     public RemoteControlApiIntegrationTests()
     {
-        _port = GetAvailableTcpPort();
         _state = new ApplicationState();
         _state.Settings.RemoteControl.Enabled = true;
-        _state.Settings.RemoteControl.Port = _port;
+        _state.Settings.RemoteControl.Port = 0;
         _state.Settings.RemoteControl.AccessMode = RemoteAccessMode.LanOnly;
         _state.Settings.RemoteControl.RequireAuthentication = false;
 
@@ -64,28 +61,19 @@ public sealed class RemoteControlApiIntegrationTests : IAsyncLifetime
             null,
             null);
 
-        _client = new HttpClient
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{_port}")
-        };
+        _client = new HttpClient();
     }
 
     public async Task InitializeAsync()
     {
         await _host.StartAsync();
+        _client.BaseAddress = new Uri($"http://127.0.0.1:{_host.BoundPort}");
     }
 
     public async Task DisposeAsync()
     {
         _client.Dispose();
         await _host.StopAsync();
-    }
-
-    private static int GetAvailableTcpPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     [Fact]

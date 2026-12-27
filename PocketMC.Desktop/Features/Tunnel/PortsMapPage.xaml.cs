@@ -128,11 +128,14 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if (parameter is string address && !string.IsNullOrEmpty(address))
             {
-                bool ok = await Infrastructure.ClipboardHelper.TrySetTextAsync(address);
+                bool ok = await Infrastructure.ClipboardHelper.TrySetTextAsync(address, isCurrent: () => IsLoaded);
                 if (ok)
-                    _logger.LogInformation("Copied public tunnel address to clipboard: {Address}", address);
+                    _logger.LogInformation("Copied public tunnel address to clipboard.");
                 else
-                    _logger.LogWarning("Failed to copy tunnel address to clipboard (clipboard locked).");
+                {
+                    _logger.LogWarning("Failed to copy tunnel address to clipboard.");
+                    AppDialog.ShowWarning(L.T("Clipboard Error"), L.T("Failed to copy. The clipboard may be locked by another application."));
+                }
             }
         }
 

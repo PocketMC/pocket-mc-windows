@@ -96,11 +96,14 @@ namespace PocketMC.Infrastructure.Tunnel
         private string? _localIp;
         public string? LocalIp { get => _localIp; set => SetProperty(ref _localIp, value); }
 
+        internal IReadOnlyList<PlayitAgentTunnelField> AgentConfigFields { get; set; } = Array.Empty<PlayitAgentTunnelField>();
         public bool HasPublicAddress => !string.IsNullOrEmpty(PublicAddress);
         public string TunnelTypeDisplay => TunnelType switch
         {
             "minecraft-java" => "Minecraft Java",
-            "minecraft-bedrock" => "Minecraft Bedrock",
+            "minecraft-bedrock" => "Minecraft Bedrock (RakNet)",
+            "nethernet-with-signaling" => "Minecraft Bedrock (NetherNet)",
+            "nethernet" => "NetherNet (Geyser / WaterdogPE)",
             "mc-simple-voice-chat" => "Simple Voice Chat",
             _ => TunnelType ?? "Unknown"
         };
@@ -553,7 +556,7 @@ namespace PocketMC.Infrastructure.Tunnel
             }
         }
 
-        public static TunnelData? FindTunnelForRequest(IEnumerable<TunnelData> tunnels, PortCheckRequest request)
+        public static TunnelData? FindTunnelForRequest(IEnumerable<TunnelData> tunnels, PortCheckRequest request, string? currentAgentId = null)
         {
             bool isSimpleVoiceChat = request.BindingRole == PortBindingRole.SimpleVoiceChat ||
                                      request.Engine == PortEngine.SimpleVoiceChat;
@@ -566,13 +569,51 @@ namespace PocketMC.Infrastructure.Tunnel
                     : null;
             }
 
+            if (BedrockTunnelCompatibility.IsBds(request) && request.UseBedrockNetherNet)
+            {
+                if (string.IsNullOrWhiteSpace(currentAgentId)) return null;
+                if (request.InstanceId.HasValue)
+                {
+                    var owned = FindNamedNetherNetTunnels(tunnels, request);
+                    return owned.Length == 1 && owned[0].Port == request.Port &&
+                        IsCompatibleNetherNetOrigin(owned[0], currentAgentId) ? owned[0] : null;
+                }
+                // Non-instance callers can inspect matching ports, but real instance flows
+                // must never borrow another PocketMC server's address.
+                return tunnels.FirstOrDefault(t => t.Port == request.Port &&
+                    IsCompatibleNetherNetOrigin(t, currentAgentId));
+            }
+
             IEnumerable<TunnelData> candidates = tunnels.Where(t =>
                 t.Port == request.Port &&
-                (!t.Protocol.HasValue || ProtocolsOverlap(t.Protocol.Value, request.Protocol)));
+                !string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(t.TunnelType, "nethernet", StringComparison.OrdinalIgnoreCase) &&
+                (!t.Protocol.HasValue || ProtocolsOverlap(t.Protocol.Value, request.Protocol)) &&
+                (!BedrockTunnelCompatibility.IsBds(request) ||
+                    string.Equals(t.TunnelType, "minecraft-bedrock", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(t.TunnelType, "udp", StringComparison.OrdinalIgnoreCase)));
 
             return candidates.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.PublicAddress))
                 ?? candidates.FirstOrDefault();
         }
+
+        internal static string NetherNetTunnelName(PortCheckRequest request) => request.InstanceId.HasValue
+            ? $"pocketmc-{request.InstanceId.Value:N}-nethernet"
+            : $"pocketmc-nethernet-{request.Port}";
+
+        internal static TunnelData[] FindNamedNetherNetTunnels(IEnumerable<TunnelData> tunnels, PortCheckRequest request) =>
+            tunnels.Where(t => string.Equals(t.Name, NetherNetTunnelName(request), StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        internal static bool IsManagedNetherNetName(string? name) =>
+            name is { Length: 51 } && name.StartsWith("pocketmc-", StringComparison.OrdinalIgnoreCase) &&
+            name.EndsWith("-nethernet", StringComparison.OrdinalIgnoreCase) &&
+            Guid.TryParseExact(name.Substring(9, 32), "N", out _);
+
+        internal static bool IsCompatibleNetherNetOrigin(TunnelData t, string? currentAgentId) =>
+            !string.IsNullOrWhiteSpace(currentAgentId) && t.IsEnabled && t.HasAgentOrigin &&
+            string.Equals(t.AgentId, currentAgentId, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(t.LocalIp, "127.0.0.1", StringComparison.Ordinal) &&
+            string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.Ordinal);
 
         public static TunnelData? FindHttpTunnelForPort(IEnumerable<TunnelData> tunnels, int localPort)
         {
@@ -766,7 +807,15 @@ namespace PocketMC.Infrastructure.Tunnel
             }
 
             object[] fields;
-            if (IsHttpTunnelType(tunnelType))
+            if (string.Equals(tunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.Ordinal))
+            {
+                fields = new[]
+                {
+                    new { name = "local_port", value = localPort.ToString() },
+                    new { name = "local_ip", value = "127.0.0.1" }
+                };
+            }
+            else if (IsHttpTunnelType(tunnelType))
             {
                 fields = new[]
                 {
@@ -816,7 +865,8 @@ namespace PocketMC.Infrastructure.Tunnel
         private static TunnelData? NormalizeTunnel(PlayitAccountTunnelV1 tunnel)
         {
             int? localPort = ExtractLocalPort(tunnel.Origin);
-            string? publicAddress = ExtractPublicAddress(tunnel);
+            bool usesNetherNetSignaling = string.Equals(tunnel.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase);
+            string? publicAddress = usesNetherNetSignaling ? ExtractNetherNetSignalingAddress(tunnel) : ExtractPublicAddress(tunnel);
 
             // Allow tunnels without a resolved port (e.g. newly created / disabled)
             // but keep port = 0 as a signal they lack config data.
@@ -826,13 +876,14 @@ namespace PocketMC.Infrastructure.Tunnel
                 Name = tunnel.Name,
                 Port = localPort ?? 0,
                 PublicAddress = publicAddress ?? string.Empty,
-                NumericAddress = ExtractNumericAddress(tunnel),
+                NumericAddress = usesNetherNetSignaling ? null : ExtractNumericAddress(tunnel),
                 TunnelType = tunnel.TunnelType,
                 Protocol = InferProtocol(tunnel.TunnelType),
                 IsEnabled = tunnel.UserEnabled,
                 HasAgentOrigin = tunnel.Origin?.Type == "agent",
                 AgentId = ExtractAgentId(tunnel.Origin),
-                LocalIp = ExtractLocalIp(tunnel.Origin)
+                LocalIp = ExtractLocalIp(tunnel.Origin),
+                AgentConfigFields = EnumerateOriginFields(tunnel.Origin).ToArray()
             };
         }
 
@@ -918,6 +969,29 @@ namespace PocketMC.Infrastructure.Tunnel
                     }
                 }
             }
+        }
+
+        // Playit direct BDS routes HTTP signaling by hostname on 19132; its allocated
+        // public port is for the gameplay transport, not the Minecraft join address.
+        private static string? ExtractNetherNetSignalingAddress(PlayitAccountTunnelV1 tunnel)
+        {
+            foreach (PlayitConnectAddress address in tunnel.ConnectAddresses)
+            {
+                if (!TryExtractDisplayAddress(address, out string? displayAddress) ||
+                    string.IsNullOrWhiteSpace(displayAddress) ||
+                    !Uri.TryCreate("http://" + displayAddress, UriKind.Absolute, out Uri? uri) ||
+                    uri.HostNameType != UriHostNameType.Dns ||
+                    uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" ||
+                    uri.Query.Length != 0 || uri.Fragment.Length != 0)
+                {
+                    continue;
+                }
+
+                return $"{uri.IdnHost}:19132";
+            }
+
+            // A numeric allocation cannot identify the hostname-routed signaling service.
+            return null;
         }
 
         private static string? ExtractPublicAddress(PlayitAccountTunnelV1 tunnel)
@@ -1061,6 +1135,9 @@ namespace PocketMC.Infrastructure.Tunnel
                 return null;
             }
 
+            if (string.Equals(tunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase))
+                return PortProtocol.TcpAndUdp;
+
             if (IsHttpTunnelType(tunnelType))
             {
                 return PortProtocol.Tcp;
@@ -1164,6 +1241,43 @@ namespace PocketMC.Infrastructure.Tunnel
         /// <summary>Enables or disables a tunnel. Path: /tunnels/enable.</summary>
         public Task<TunnelActionResult> EnableTunnelAsync(string tunnelId, bool enabled)
             => PostActionAsync("/tunnels/enable", new { tunnel_id = tunnelId, enabled });
+
+        /// <summary>Changes only the local port of an existing, enabled direct BDS tunnel.
+        /// Preserve all other schema fields and never reassign its agent.</summary>
+        internal async Task<TunnelActionResult> RebindNetherNetTunnelAsync(TunnelData tunnel, int newPort)
+        {
+            if (!IsCompatibleNetherNetOrigin(tunnel, GetAgentId()) || newPort is < 1 or > 65535 ||
+                !IsManagedNetherNetName(tunnel.Name))
+                return TunnelActionResult.Fail("The NetherNet tunnel is not an eligible managed tunnel.");
+
+            var groups = tunnel.AgentConfigFields.GroupBy(f => f.Name, StringComparer.Ordinal).ToArray();
+            if (groups.Any(g => g.Select(f => f.Value).Distinct(StringComparer.Ordinal).Count() != 1) ||
+                !groups.Any(g => g.Key == "local_port") || !groups.Any(g => g.Key == "local_ip"))
+                return TunnelActionResult.Fail("The existing NetherNet tunnel configuration is incomplete or ambiguous.");
+
+            string? secretKey = GetSecretKey();
+            if (string.IsNullOrWhiteSpace(secretKey))
+                return TunnelActionResult.Fail("PocketMC is not connected to a Playit agent.");
+            var fields = groups.Select(g => new { name = g.Key,
+                value = g.Key == "local_port" ? newPort.ToString(System.Globalization.CultureInfo.InvariantCulture) : g.First().Value }).ToArray();
+            try
+            {
+                // This versioned schema endpoint preserves the signaling tunnel's other settings.
+                using HttpRequestMessage message = BuildAuthorizedRequest(HttpMethod.Post, "/v1/tunnels/config", secretKey,
+                    new { tunnel_id = tunnel.Id, new_agent_id = (string?)null, new_config = new { fields } });
+                using HttpResponseMessage response = await _httpClient.SendAsync(message);
+                if (!response.IsSuccessStatusCode)
+                    return TunnelActionResult.Fail($"Playit rejected the NetherNet configuration (HTTP {(int)response.StatusCode}).");
+                using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                return body.RootElement.TryGetProperty("status", out JsonElement status) && status.GetString() == "success"
+                    ? TunnelActionResult.Ok() : TunnelActionResult.Fail("Playit did not confirm the NetherNet configuration change.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("NetherNet configuration request failed: {ErrorType}", ex.GetType().Name);
+                return TunnelActionResult.Fail("Playit did not confirm the NetherNet configuration change.");
+            }
+        }
 
         /// <summary>Updates the local address / port / enabled state. Path: /tunnels/update.</summary>
         public Task<TunnelActionResult> UpdateTunnelAsync(string tunnelId, string localIp, int? localPort, string? agentId, bool enabled)

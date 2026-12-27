@@ -53,8 +53,8 @@
                            FontSize="13"
                            TextWrapping="Wrap"
                            LineHeight="20"/>
-                <TextBlock x:Name="TxtLinkBlock" Visibility="Collapsed" Margin="0,10,0,0">
-                    <Hyperlink x:Name="TxtLink" RequestNavigate="TxtLink_RequestNavigate"/>
+                <TextBlock x:Name="TxtLinkBlock" Visibility="Collapsed" Margin="0,12,0,0" TextWrapping="Wrap" FontSize="13">
+                    <Hyperlink x:Name="TxtLink" RequestNavigate="TxtLink_RequestNavigate" Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" TextDecorations="Underline"/>
                 </TextBlock>
             </StackPanel>
         </ScrollViewer>

@@ -82,5 +82,35 @@ public sealed class LogSanitizerTests
         Assert.DoesNotContain("abc-123", sanitized);
         Assert.DoesNotContain("super-secret", sanitized);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OversizedUntrustedLogLine_IsWithheldWithoutThrowingOrLeaking(bool playit)
+    {
+        // Email-like punctuation without an @ can cause expensive regex searches.
+        string hostile = string.Concat(Enumerable.Repeat("a.", 100_000))
+            + " secret_key=example-only-secret";
+
+        string sanitized = playit
+            ? LogSanitizer.SanitizePlayitLine(hostile)
+            : LogSanitizer.SanitizeConsoleLine(hostile);
+
+        Assert.Equal("[REDACTED_LOG_LINE]", sanitized);
+        Assert.DoesNotContain("example-only-secret", sanitized);
+    }
+
+    [Fact]
+    public void SanitizePlayitLine_EmailLikeInputKeepsShortDiagnosticAndRedactsSecret()
+    {
+        string hostile = string.Concat(Enumerable.Repeat("a.", 20_000))
+            + "@invalid secret_key=example-only-secret";
+        string sanitized = LogSanitizer.SanitizePlayitLine(hostile);
+
+        Assert.True(sanitized == "[REDACTED_LOG_LINE]" || sanitized.EndsWith("secret_key=[REDACTED]", StringComparison.Ordinal));
+        Assert.DoesNotContain("example-only-secret", sanitized);
+        Assert.Contains("Secret error: invalid secret", LogSanitizer.SanitizePlayitLine(
+            "2026-09-02T08:26:30.233086Z ERROR playit_agent_core: Secret error: invalid secret"));
+    }
 }
 

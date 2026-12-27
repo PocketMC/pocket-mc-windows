@@ -245,7 +245,7 @@ public class InstanceCardViewModel : INotifyPropertyChanged
     public bool ShowPrimaryTunnelSkeleton => _isTunnelResolving && !HasTunnelAddress;
 
     /// <summary>True when the native-Bedrock numeric IP skeleton should show.</summary>
-    public bool ShowBedrockNumericSkeleton => IsBedrockServer && (!HasNumericTunnelAddress && (_isTunnelResolving || HasTunnelAddress));
+    public bool ShowBedrockNumericSkeleton => IsBedrockServer && !_metadata.BedrockNetherNetEnabled && (!HasNumericTunnelAddress && (_isTunnelResolving || HasTunnelAddress));
 
     /// <summary>True when the Geyser Bedrock hostname skeleton should show.</summary>
     public bool ShowGeyserHostnameSkeleton => _isTunnelResolving && HasGeyser && !HasBedrockTunnelAddress;
@@ -399,7 +399,7 @@ public class InstanceCardViewModel : INotifyPropertyChanged
             }
         }
     }
-    public bool HasNumericTunnelAddress => !string.IsNullOrEmpty(_numericTunnelAddress);
+    public bool HasNumericTunnelAddress => !_metadata.BedrockNetherNetEnabled && !string.IsNullOrEmpty(_numericTunnelAddress);
 
     public string? BedrockNumericTunnelAddress
     {
@@ -617,6 +617,8 @@ public class InstanceCardViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(MaxPlayers));
         OnPropertyChanged(nameof(HasGeyser));
         OnPropertyChanged(nameof(IsBedrockServer));
+        OnPropertyChanged(nameof(HasNumericTunnelAddress));
+        OnPropertyChanged(nameof(ShowBedrockNumericSkeleton));
         OnPropertyChanged(nameof(ShowBedrockIp));
         OnPropertyChanged(nameof(ShowCrossPlayBadge));
         OnPropertyChanged(nameof(CrossPlayBadgeVisibility));

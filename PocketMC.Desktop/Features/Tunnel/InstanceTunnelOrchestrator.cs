@@ -1,4 +1,4 @@
-﻿using PocketMC.Desktop.Infrastructure;
+using PocketMC.Desktop.Infrastructure;
 using System;
 using PocketMC.Desktop.Localization;
 using System.Collections.Generic;
@@ -43,6 +43,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         private readonly ISimpleVoiceChatDetector _voiceChatDetector;
 
         private readonly HashSet<Guid> _resolutionsInFlight = new();
+        private readonly Dictionary<Guid, (string? Path, int Port, string? Reason)> _bedrockNotices = new();
         private readonly object _lock = new();
 
         public InstanceTunnelOrchestrator(
@@ -81,6 +82,7 @@ namespace PocketMC.Desktop.Features.Tunnel
 
             if (hasCustomAddress)
             {
+                ClearBedrockNotice(vm.Id);
                 string customAddress = metadata.CustomTunnelAddress!.Trim();
                 _applicationState.SetTunnelAddress(vm.Id, customAddress);
                 _dispatcher.Invoke(() =>
@@ -145,6 +147,38 @@ namespace PocketMC.Desktop.Features.Tunnel
 
                     TunnelResolutionResult resolution = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: autoCreate);
 
+                    if (resolution.FailureCode == PortFailureCode.IncompatibleBedrockTransport)
+                    {
+                        _applicationState.ClearTunnelAddress(vm.Id);
+                        _dispatcher.Invoke(() =>
+                        {
+                            vm.TunnelAddress = null;
+                            vm.NumericTunnelAddress = null;
+                            vm.SetPortIssue(L.T("Bedrock transport"), resolution.ErrorMessage ?? string.Empty);
+                        });
+                        // Starting and Online notifications can each resolve sequentially. Keep the
+                        // status badge current, but show the same setup notice only once per condition.
+                        if (ShouldShowBedrockNotice(vm.Id, request, resolution.ErrorMessage))
+                            await HandleResolutionErrorAsync(vm.Name, request, resolution);
+                        break;
+                    }
+                    if (BedrockTunnelCompatibility.IsBds(request))
+                        ClearBedrockNotice(vm.Id);
+
+                    // An online local server can still lack its own public tunnel.
+                    // Do not leave a stale or borrowed address on the card.
+                    if (request.UseBedrockNetherNet && resolution.Status != TunnelResolutionResult.TunnelStatus.Found &&
+                        resolution.Status != TunnelResolutionResult.TunnelStatus.AutoCreated)
+                    {
+                        _applicationState.ClearTunnelAddress(vm.Id);
+                        _dispatcher.Invoke(() =>
+                        {
+                            vm.TunnelAddress = null;
+                            vm.NumericTunnelAddress = null;
+                            vm.SetPortIssue(L.T("Bedrock online play"), resolution.ErrorMessage ?? L.T("Playit tunnel is not ready."));
+                        });
+                    }
+
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found)
                     {
                         if (!string.IsNullOrWhiteSpace(resolution.PublicAddress))
@@ -167,7 +201,7 @@ namespace PocketMC.Desktop.Features.Tunnel
 
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.FoundPendingAllocation)
                     {
-                        HandleResolutionError(vm.Name, request, resolution);
+                        await HandleResolutionErrorAsync(vm.Name, request, resolution);
                         continue;
                     }
 
@@ -213,7 +247,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                             continue;
                         }
 
-                        HandleResolutionError(vm.Name, request, resolution);
+                        await HandleResolutionErrorAsync(vm.Name, request, resolution);
                     }
                 }
             }
@@ -461,7 +495,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                     _applicationState.SetTunnelAddress(vm.Id, address);
                     vm.TunnelAddress = address;
                     vm.NumericTunnelAddress = numericAddress;
-                    if (numericAddress != null)
+                    if (numericAddress != null || request.UseBedrockNetherNet)
                     {
                         _applicationState.SetNumericTunnelAddress(vm.Id, numericAddress);
                     }
@@ -483,7 +517,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             {
                 lastResult = await _tunnelService.ResolveTunnelAsync(request, allowAutoCreate);
 
-                bool missingNumeric = isUdp &&
+                bool missingNumeric = isUdp && !request.UseBedrockNetherNet &&
                                       (lastResult.Status == TunnelResolutionResult.TunnelStatus.Found ||
                                        lastResult.Status == TunnelResolutionResult.TunnelStatus.AutoCreated) &&
                                       string.IsNullOrWhiteSpace(lastResult.NumericAddress);
@@ -743,8 +777,43 @@ namespace PocketMC.Desktop.Features.Tunnel
             }
         }
 
-        private void HandleResolutionError(string instanceName, PortCheckRequest request, TunnelResolutionResult resolution)
+        private bool ShouldShowBedrockNotice(Guid instanceId, PortCheckRequest request, string? reason)
         {
+            var notice = (request.InstancePath, request.Port, reason);
+            lock (_lock)
+            {
+                if (_bedrockNotices.TryGetValue(instanceId, out var previous) && previous == notice)
+                    return false;
+
+                _bedrockNotices[instanceId] = notice;
+                return true;
+            }
+        }
+
+        private void ClearBedrockNotice(Guid instanceId)
+        {
+            lock (_lock)
+                _bedrockNotices.Remove(instanceId);
+        }
+
+        private async Task HandleResolutionErrorAsync(string instanceName, PortCheckRequest request, TunnelResolutionResult resolution)
+        {
+            if (resolution.FailureCode == PortFailureCode.IncompatibleBedrockTransport)
+            {
+                // This is an optional online-play setup step, not a server startup failure.
+                await _dispatcher.InvokeAsync(async () =>
+                {
+                    await _dialogService.ShowDialogAsync(
+                        L.T("Bedrock online play"),
+                        L.T("Automatic Playit setup was skipped because this server may need NetherNet. This does not affect server startup or local network access.")
+                            + "\n\n" + L.T("To invite friends over the internet, stop the server and choose Enable Bedrock Online Play (Beta) in Server Settings. Your settings and existing tunnels are unchanged."),
+                        DialogType.Information,
+                        primaryButtonText: L.T("Got it"),
+                        linkText: L.T("Open Playit NetherNet setup guide"),
+                        linkUrl: BedrockTunnelCompatibility.SetupGuide);
+                });
+                return;
+            }
             if (resolution.RequiresClaim)
             {
                 PortCheckResult? result = resolution.ToPortCheckResult(request);

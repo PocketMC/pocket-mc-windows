@@ -1,3 +1,4 @@
+using PocketMC.Application.Services.Networking;
 using PocketMC.Desktop.Core.Interfaces;
 using System;
 using System.Collections.ObjectModel;
@@ -236,7 +237,7 @@ namespace PocketMC.Desktop.Features.Dashboard
             try
             {
                 var result = await _playitApiClient.GetTunnelsAsync();
-                if (!result.Success || result.Tunnels.Count == 0) return;
+                if (!result.Success) return;
 
                 foreach (var vm in _listVm.AllInstances)
                 {
@@ -256,14 +257,37 @@ namespace PocketMC.Desktop.Features.Dashboard
                     }
                     else
                     {
-                        var mainTunnel = result.Tunnels.FirstOrDefault(t =>
-                            t.Port == mainPort &&
-                            t.TunnelType == (isBedrock ? "minecraft-bedrock" : "minecraft-java"));
+                        if (vm.Metadata.ServerType?.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase) == true &&
+                            BedrockTunnelCompatibility.GetTunnelWarning(new PortCheckRequest(mainPort, PortProtocol.Udp,
+                                instancePath: _registry.GetPath(vm.Id), engine: PortEngine.BedrockDedicated,
+                                useBedrockNetherNet: vm.Metadata.BedrockNetherNetEnabled)) is string transportWarning)
+                        {
+                            _applicationState.ClearTunnelAddress(vm.Id);
+                            _ = _dispatcher.InvokeAsync(() =>
+                            {
+                                vm.TunnelAddress = null;
+                                vm.NumericTunnelAddress = null;
+                                vm.SetPortIssue(L.T("Bedrock transport"), transportWarning);
+                            });
+                            continue;
+                        }
+                        var mainTunnel = vm.Metadata.BedrockNetherNetEnabled &&
+                            vm.Metadata.ServerType?.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase) == true
+                            ? PlayitApiClient.FindTunnelForRequest(result.Tunnels,
+                                new PortCheckRequest(mainPort, PortProtocol.TcpAndUdp, instanceId: vm.Id, engine: PortEngine.BedrockDedicated,
+                                    useBedrockNetherNet: true), _playitApiClient.GetAgentId())
+                            : result.Tunnels.FirstOrDefault(t =>
+                                t.Port == mainPort && t.TunnelType == (isBedrock ? "minecraft-bedrock" : "minecraft-java"));
+                        if (vm.Metadata.BedrockNetherNetEnabled && mainTunnel == null)
+                        {
+                            _applicationState.ClearTunnelAddress(vm.Id);
+                            _ = _dispatcher.InvokeAsync(() => { vm.TunnelAddress = null; vm.NumericTunnelAddress = null; });
+                        }
 
                         if (mainTunnel != null && !string.IsNullOrEmpty(mainTunnel.PublicAddress))
                         {
                             _applicationState.SetTunnelAddress(vm.Id, mainTunnel.PublicAddress);
-                            if (mainTunnel.NumericAddress != null)
+                            if (mainTunnel.NumericAddress != null || vm.Metadata.BedrockNetherNetEnabled)
                             {
                                 _applicationState.SetNumericTunnelAddress(vm.Id, mainTunnel.NumericAddress);
                             }

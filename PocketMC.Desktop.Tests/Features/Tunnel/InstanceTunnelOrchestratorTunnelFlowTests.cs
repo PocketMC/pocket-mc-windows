@@ -1,5 +1,6 @@
 using PocketMC.Desktop.Tests.TestSupport.Fixtures;
 using System.Net;
+using Moq;
 using PocketMC.Desktop.Core.Interfaces;
 using Microsoft.Extensions.Logging.Abstractions;
 using PocketMC.Application.Interfaces;
@@ -14,6 +15,63 @@ namespace PocketMC.Desktop.Tests.Features.Tunnel;
 
 public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 {
+    [Fact]
+    public void NetherNetCardDoesNotShowAnUnavailableNumericAddressOrSkeleton()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Bedrock Test", serverType: "Bedrock (BDS)", minecraftVersion: "1.26.71");
+        metadata.BedrockNetherNetEnabled = true;
+        var vm = CreateCard(workspace, metadata);
+        vm.TunnelAddress = "bedrock.example.com:19132";
+        vm.IsTunnelResolving = true;
+        Assert.False(vm.ShowBedrockNumericSkeleton);
+        vm.NumericTunnelAddress = "192.0.2.1:26019";
+        Assert.False(vm.HasNumericTunnelAddress);
+        metadata.BedrockNetherNetEnabled = false;
+        vm.UpdateFromMetadata(metadata);
+        Assert.True(vm.HasNumericTunnelAddress);
+    }
+
+    [Theory]
+    [InlineData("transport=nethernet")]
+    [InlineData("")]
+    public async Task BedrockTransportSetup_IsInformationalAndLinksToOfficialGuide(string transport)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Bedrock Test", serverType: "Bedrock", minecraftVersion: "1.26.71");
+        workspace.WriteServerProperties(metadata.Id, "server-port=19132\n" + transport);
+        workspace.WritePlayitSecret();
+        workspace.EnsurePlayitBinaryExists();
+        var dialogs = new Mock<IDialogService>();
+        dialogs.Setup(d => d.ShowDialogAsync(It.IsAny<string>(), It.IsAny<string>(),
+            It.IsAny<DialogType>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<string?>(),
+            It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<string?>())).ReturnsAsync(DialogResult.Ok);
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ => JsonResponse("""{"status":"success","data":{"tunnels":[]}}"""));
+        InstanceTunnelOrchestrator orchestrator = CreateOrchestrator(workspace, apiClient, dialogs.Object);
+        InstanceCardViewModel vm = CreateCard(workspace, metadata);
+
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        // Starting and Online events can each resolve after the previous dialog is dismissed.
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+
+        dialogs.Verify(d => d.ShowDialogAsync(It.IsAny<string>(),
+            It.Is<string>(message => !message.Contains("https://") && message.Contains("local network")),
+            DialogType.Information, false, It.IsAny<string>(), null, null,
+            It.Is<string>(label => !string.IsNullOrWhiteSpace(label)),
+            PocketMC.Infrastructure.Tunnel.BedrockTunnelCompatibility.SetupGuide), Times.Once);
+        dialogs.Verify(d => d.ShowMessage(It.IsAny<string>(), It.IsAny<string>(), DialogType.Warning), Times.Never);
+        Assert.False(vm.HasTunnelAddress);
+        Assert.False(vm.IsTunnelResolving);
+        // Changed transport evidence should produce a fresh notice, not suppress it forever.
+        string changedTransport = string.IsNullOrEmpty(transport) ? "transport=nethernet" : "";
+        workspace.WriteServerProperties(metadata.Id, "server-port=19132\n" + changedTransport);
+        await orchestrator.EnsureTunnelFlowAsync(vm);
+        dialogs.Verify(d => d.ShowDialogAsync(It.IsAny<string>(), It.IsAny<string>(),
+            DialogType.Information, false, It.IsAny<string>(), null, null, It.IsAny<string>(),
+            PocketMC.Infrastructure.Tunnel.BedrockTunnelCompatibility.SetupGuide), Times.Exactly(2));
+    }
+
     [Fact]
     public async Task EnsureTunnelFlowAsync_WhenResolutionFails_KeepsPreviousTunnelAddress()
     {
@@ -285,7 +343,7 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 
     private static InstanceTunnelOrchestrator CreateOrchestrator(
         PortReliabilityTestWorkspace workspace,
-        PlayitApiClient apiClient)
+        PlayitApiClient apiClient, IDialogService? dialogService = null)
     {
         PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
         harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
@@ -300,7 +358,7 @@ public sealed class InstanceTunnelOrchestratorTunnelFlowTests
             workspace.CreatePortRecoveryService(probeService, leaseRegistry),
             workspace.Registry,
             workspace.InstanceManager,
-            new SilentDialogService(),
+            dialogService ?? new SilentDialogService(),
             new ImmediateDispatcher(),
             NullLogger<InstanceTunnelOrchestrator>.Instance,
             new PocketMC.Infrastructure.Networking.SimpleVoiceChatDetector(new PocketMC.Infrastructure.Marketplace.AddonManifestService()));

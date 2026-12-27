@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,7 +24,7 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
     private readonly HttpClient _client;
     private readonly RemoteDashboardHost _host;
     private readonly string _server;
-    private readonly int _port;
+    private int _port;
 
     public RemoteSecurityRegressionTests()
     {
@@ -34,8 +33,7 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
         var settings = _state.Settings.RemoteControl;
         settings.Enabled = true; settings.RequireAuthentication = true; settings.AccessMode = RemoteAccessMode.LanOnly;
         settings.Username = "owner"; settings.PasswordHash = _auth.HashPassword("owner-password");
-        using (var listener = new TcpListener(IPAddress.Loopback, 0)) { listener.Start(); _port = ((IPEndPoint)listener.LocalEndpoint).Port; }
-        settings.Port = _port;
+        settings.Port = 0;
         _user = new RemoteControlUser
         {
             Username = "restricted",
@@ -60,14 +58,16 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
             new RemoteStatusService(registry, _lifecycle.Object, null!, address, _state, null!, detector),
             new RemoteInstanceControlService(registry, _lifecycle.Object),
             new RemotePlayerActionService(_state, registry, _lifecycle.Object, audit),
-            new RemoteConsoleWebSocketHandler(_lifecycle.Object), audit, new RemoteRequestLimiter(), _lifecycle.Object,
+            new RemoteConsoleWebSocketHandler(_lifecycle.Object, _state), audit, new RemoteRequestLimiter(), _lifecycle.Object,
             new RemoteTunnelManager(_state, Array.Empty<IRemoteTunnelProvider>()), address, _auth, NullLogger<RemoteDashboardHost>.Instance,
             registry, new ServerConfigurationService(manager, detector));
-        _client = new HttpClient(new HttpClientHandler { CookieContainer = _cookies }) { BaseAddress = new Uri($"http://127.0.0.1:{_port}") };
+        _client = new HttpClient(new HttpClientHandler { CookieContainer = _cookies });
     }
     public async Task InitializeAsync()
     {
         await _host.StartAsync();
+        _port = _host.BoundPort;
+        _client.BaseAddress = new Uri($"http://127.0.0.1:{_port}");
         using var login = await _client.PostAsJsonAsync("/api/login", new { username = "restricted", password = "old-password" });
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
     }
@@ -163,5 +163,72 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
         }
         catch (WebSocketException) { } // Revocation aborts the established connection.
         catch (OperationCanceledException) { Assert.Fail("Revoked console was not closed promptly."); }
+    }
+    [Fact]
+    public async Task RemoteConsole_ExcludesClassifiedPollsButKeepsManualAndUnrelatedOutput()
+    {
+        using var process = new PocketMC.Infrastructure.Instances.ServerProcess(Guid.NewGuid(), null!, null!,
+            new PocketMC.Application.Services.Players.PlayerListParser(), NullLogger<PocketMC.Infrastructure.Instances.ServerProcess>.Instance);
+        _lifecycle.Setup(l => l.GetProcess(_metadata.Id)).Returns(process);
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var classifier = process.GetType().GetField("_consolePollClassifier", flags)!.GetValue(process)!;
+        var record = classifier.GetType().GetMethod("RecordCommand")!;
+        var append = process.GetType().GetMethod("AppendOutput", flags)!;
+        void ListResponse(bool auto, string player)
+        {
+            record.Invoke(classifier, new object[] { "list", auto });
+            append.Invoke(process, new object[] { $"There are 1 of a max of 20 players online: {player}", false, true });
+        }
+        ListResponse(true, "HiddenHistory");
+        ListResponse(false, "ManualHistory");
+        using var socket = new ClientWebSocket(); socket.Options.Cookies = _cookies;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{_port}/ws/instances/{_metadata.Id}/console"), timeout.Token);
+        byte[] data = new byte[4096];
+        async Task<List<string>> ReadUntil(string sentinel)
+        {
+            var lines = new List<string>();
+            while (true)
+            {
+                var received = await socket.ReceiveAsync(data, timeout.Token);
+                Assert.Equal(WebSocketMessageType.Text, received.MessageType);
+                var item = Encoding.UTF8.GetString(data, 0, received.Count);
+                lines.Add(item);
+                if (item.Contains(sentinel, StringComparison.Ordinal)) return lines;
+            }
+        }
+        var history = await ReadUntil("ManualHistory");
+        Assert.Single(history);
+        Assert.Contains("history", history[0]);
+        ListResponse(true, "HiddenLive");
+        ListResponse(false, "ManualLive");
+        process.EmitConsoleOutput("UnrelatedLive");
+        var live = await ReadUntil("UnrelatedLive");
+        Assert.Equal(2, live.Count);
+        Assert.Contains("ManualLive", live[0]);
+        Assert.Contains("stdout", live[0]);
+        Assert.DoesNotContain(live, item => item.Contains("HiddenLive"));
+        _state.Settings.HidePeriodicListPolling = false;
+        ListResponse(true, "VisiblePoll");
+        process.EmitConsoleOutput("EndOfPollTest");
+        var unfiltered = await ReadUntil("EndOfPollTest");
+        Assert.Equal(2, unfiltered.Count);
+        Assert.Contains("VisiblePoll", unfiltered[0]);
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", timeout.Token);
+    }
+    [Fact]
+    public async Task RemoteConsole_FallbackProcessKeepsUnclassifiedListOutput()
+    {
+        _process.SetupGet(p => p.OutputBuffer).Returns(new[] { "There are 0 of a max of 20 players online:" });
+        using var socket = new ClientWebSocket(); socket.Options.Cookies = _cookies;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{_port}/ws/instances/{_metadata.Id}/console"), timeout.Token);
+        byte[] data = new byte[4096];
+        var history = await socket.ReceiveAsync(data, timeout.Token);
+        Assert.Contains("players online", Encoding.UTF8.GetString(data, 0, history.Count));
+        _process.Raise(p => p.OnOutputLine += null, "There are 1 of a max of 20 players online: Manual");
+        var live = await socket.ReceiveAsync(data, timeout.Token);
+        Assert.Contains("Manual", Encoding.UTF8.GetString(data, 0, live.Count));
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", timeout.Token);
     }
 }

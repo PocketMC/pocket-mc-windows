@@ -6,7 +6,6 @@ using PocketMC.Application.Services.Instances;
 using PocketMC.Domain.Models;
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PocketMC.Application.Interfaces;
@@ -21,7 +20,6 @@ public sealed class RemoteControlInstanceAccessIntegrationTests : IAsyncLifetime
     private readonly Mock<IServerLifecycleService> _lifecycleMock;
     private readonly RemoteDashboardHost _host;
     private readonly HttpClient _client;
-    private readonly int _port;
     private readonly InstanceRegistry _instanceRegistry;
     private readonly RemoteAuthenticationService _authService;
 
@@ -32,7 +30,6 @@ public sealed class RemoteControlInstanceAccessIntegrationTests : IAsyncLifetime
 
     public RemoteControlInstanceAccessIntegrationTests()
     {
-        _port = GetAvailableTcpPort();
         _state = new ApplicationState();
         _authService = new RemoteAuthenticationService();
 
@@ -62,7 +59,7 @@ public sealed class RemoteControlInstanceAccessIntegrationTests : IAsyncLifetime
         _instanceRegistry.Register(_instanceB, _tempFolderB);
 
         _state.Settings.RemoteControl.Enabled = true;
-        _state.Settings.RemoteControl.Port = _port;
+        _state.Settings.RemoteControl.Port = 0;
         _state.Settings.RemoteControl.AccessMode = RemoteAccessMode.LanOnly;
         _state.Settings.RemoteControl.RequireAuthentication = true;
         _state.Settings.RemoteControl.Username = "admin";
@@ -163,15 +160,13 @@ public sealed class RemoteControlInstanceAccessIntegrationTests : IAsyncLifetime
 
         var cookieContainer = new CookieContainer();
         var handler = new HttpClientHandler { CookieContainer = cookieContainer };
-        _client = new HttpClient(handler)
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{_port}")
-        };
+        _client = new HttpClient(handler);
     }
 
     public async Task InitializeAsync()
     {
         await _host.StartAsync();
+        _client.BaseAddress = new Uri($"http://127.0.0.1:{_host.BoundPort}");
     }
 
     public async Task DisposeAsync()
@@ -181,13 +176,6 @@ public sealed class RemoteControlInstanceAccessIntegrationTests : IAsyncLifetime
 
         try { Directory.Delete(_tempFolderA, true); } catch { }
         try { Directory.Delete(_tempFolderB, true); } catch { }
-    }
-
-    private static int GetAvailableTcpPort()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 
     private async Task LoginAsync(string username, string password)
@@ -364,9 +352,9 @@ public sealed class RemoteControlInstanceAccessIntegrationTests : IAsyncLifetime
             null,
             backupMock.Object);
 
-        int backupPort = GetAvailableTcpPort();
-        _state.Settings.RemoteControl.Port = backupPort;
+        _state.Settings.RemoteControl.Port = 0;
         await hostWithBackup.StartAsync();
+        int backupPort = hostWithBackup.BoundPort;
 
         try
         {

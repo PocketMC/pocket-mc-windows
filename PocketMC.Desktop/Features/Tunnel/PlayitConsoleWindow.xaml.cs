@@ -314,7 +314,11 @@ namespace PocketMC.Desktop.Features.Tunnel
             if (!string.IsNullOrEmpty(text))
             {
                 bool copied = await ClipboardHelper.TrySetTextAsync(text);
-                if (copied && sender is Wpf.Ui.Controls.Button btn)
+                if (!copied)
+                {
+                    AppDialog.ShowWarning(L.T("Clipboard Error"), L.T("Failed to copy logs. The clipboard may be locked by another application."));
+                }
+                else if (sender is Wpf.Ui.Controls.Button btn)
                 {
                     btn.Icon = new SymbolIcon(SymbolRegular.Checkmark24);
                     var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };

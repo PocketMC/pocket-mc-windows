@@ -108,4 +108,18 @@ public sealed class DataPackMarketplaceDialogsArchitectureTests
         Assert.True(conflictVm.IsBlockingNotice);
         Assert.False(conflictVm.CanInstall);
     }
+    [Fact]
+    public void MapBrowserPage_InstallUsesProjectIdRatherThanDisplaySlug()
+    {
+        string xaml = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop", "Features", "Marketplace", "MapBrowserPage.xaml"));
+        string source = File.ReadAllText(TestSourceFileResolver.Resolve(
+            "PocketMC.Desktop", "Features", "Marketplace", "MapBrowserPage.xaml.cs"));
+
+        Assert.Contains("Tag=\"{Binding ProjectId}\"", xaml);
+        Assert.DoesNotContain("Tag=\"{Binding Slug}\"", xaml);
+        Assert.Contains("_curseForge.GetLatestVersionAsync(selectedProjectId, mc", source);
+        Assert.Contains("OnDataPackInstallRequested(providerName, selectedProjectId)", source);
+        Assert.Contains("_modrinth.GetLatestVersionAsync(selectedProjectId, cand)", source);
+    }
 }

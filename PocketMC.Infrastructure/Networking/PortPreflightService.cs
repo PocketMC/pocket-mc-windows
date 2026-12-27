@@ -286,7 +286,8 @@ public sealed class PortPreflightService
             checkPublicReachability: false,
             bindingRole: target.BindingRole,
             engine: target.Engine,
-            displayName: target.Name);
+            displayName: target.Name,
+            useBedrockNetherNet: metadata.BedrockNetherNetEnabled && target.Engine == PortEngine.BedrockDedicated);
     }
 
     private IReadOnlyList<PreflightTarget> BuildTargets(InstanceMetadata metadata, ServerConfiguration configuration, string? serverDir)
@@ -382,6 +383,13 @@ public sealed class PortPreflightService
         string targetName = IsPocketMineServer(metadata)
             ? "PocketMine server"
             : "Bedrock server";
+
+        if (engine == PortEngine.BedrockDedicated && metadata.BedrockNetherNetEnabled)
+        {
+            targets.Add(new PreflightTarget(targetName, mainPort, PortProtocol.TcpAndUdp,
+                PortIpMode.IPv4, BindAddress: null, DefaultBedrockPort, role, engine));
+            return;
+        }
 
         int? ipv6Port = TryGetPort(configuration, "server-portv6");
         if (ipv6Port.HasValue)

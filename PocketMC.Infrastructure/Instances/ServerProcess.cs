@@ -36,6 +36,7 @@ public class ServerProcess : IServerProcess, IDisposable
     private static readonly Regex PlayerCountRegex = new(@"There are (\d+) of a max", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
     private Process? _process;
+    private TaskCompletionSource<Task>? _streamReadersReady;
     private readonly JobObject _jobObject;
     private readonly ServerLaunchConfigurator _launchConfigurator;
     private readonly PlayerListParser _playerListParser;
@@ -50,6 +51,11 @@ public class ServerProcess : IServerProcess, IDisposable
     private readonly SemaphoreSlim _stdinLock = new(1, 1);
     private StreamWriter? _sessionLogWriter;
     private const int MAX_BUFFER_LINES = 5000;
+    private const int MAX_CONSOLE_HISTORY_LINES = 100_000;
+    private readonly int _consoleHistoryCapacity;
+
+    public static int NormalizeConsoleHistoryCapacity(int requestedLines)
+        => requestedLines <= 0 ? MAX_BUFFER_LINES : Math.Min(requestedLines, MAX_CONSOLE_HISTORY_LINES);
     private readonly object _playerListLock = new();
     private List<string> _onlinePlayerNames = new();
     private List<string> _pendingMultilinePlayerNames = new();
@@ -61,17 +67,38 @@ public class ServerProcess : IServerProcess, IDisposable
     private bool _hasLoggedMixinWarning;
     private bool _hasLoggedFmlWarning;
 
-    // ── List-command console suppression ──────────────────────────────
-    // Programmatic "list" commands flood the console with player-count
-    // responses every few seconds.  We suppress the output lines from
-    // OnOutputLine (the console UI feed) while keeping ALL internal
-    // processing intact (output buffer, session log, player counting).
-    // Every Nth response is still shown so the console isn't completely
-    // silent about list activity.
-    private const int ListSuppressShowEvery = 100;
-    private int _pendingAutoListCommands;
-    private int _autoListSuppressCounter;
-    private bool _suppressingListResponse;
+    private readonly ConsolePollClassifier _consolePollClassifier;
+    private readonly object _consoleOutputLock = new();
+    private readonly Queue<ConsoleOutputLine> _consoleOutput = new();
+    private event Action<ConsoleOutputLine>? ConsoleLine;
+
+    public sealed record ConsoleOutputLine(string Text, bool IsError, bool IsPeriodicPoll);
+
+    // Subscribe and replay atomically so reopening the live console keeps provenance.
+    public int SubscribeConsoleOutput(Action<ConsoleOutputLine> listener, int maxLines, Action<ConsoleOutputLine>? replayListener = null)
+    {
+        lock (_consoleOutputLock)
+        {
+            foreach (var line in _consoleOutput.TakeLast(Math.Max(1, maxLines))) (replayListener ?? listener)(line);
+            ConsoleLine += listener;
+            return Math.Min(_consoleOutput.Count, Math.Max(1, maxLines));
+        }
+    }
+
+    public void UnsubscribeConsoleOutput(Action<ConsoleOutputLine> listener)
+    {
+        lock (_consoleOutputLock) ConsoleLine -= listener;
+    }
+
+    private void PublishConsoleLine(ConsoleOutputLine line)
+    {
+        lock (_consoleOutputLock)
+        {
+            if (_consoleOutput.Count >= _consoleHistoryCapacity) _consoleOutput.Dequeue();
+            _consoleOutput.Enqueue(line);
+            ConsoleLine?.Invoke(line);
+        }
+    }
 
     public Guid InstanceId { get; }
     public ServerState State { get; private set; } = ServerState.Stopped;
@@ -83,6 +110,8 @@ public class ServerProcess : IServerProcess, IDisposable
     public DateTime? LastPlayerListUpdatedUtc { get; private set; }
     public string? CrashContext { get; private set; }
     public CrashAnalysisResult? LastCrashAnalysis { get; private set; }
+    internal CrashAnalysisResult? PreviousCrashAnalysis { get; set; }
+    internal bool PaperclipRepairAttempted { get; set; }
     public DateTime? StartTime { get; private set; }
     private readonly ConcurrentDictionary<string, string> _playerGamemodes = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyDictionary<string, string> PlayerGamemodes => _playerGamemodes;
@@ -111,13 +140,16 @@ public class ServerProcess : IServerProcess, IDisposable
         JobObject jobObject,
         ServerLaunchConfigurator launchConfigurator,
         PlayerListParser playerListParser,
-        ILogger<ServerProcess> logger)
+        ILogger<ServerProcess> logger,
+        int consoleBufferSize = MAX_BUFFER_LINES)
     {
         InstanceId = instanceId;
         _jobObject = jobObject;
         _launchConfigurator = launchConfigurator;
         _playerListParser = playerListParser;
+        _consolePollClassifier = new ConsolePollClassifier(playerListParser);
         _logger = logger;
+        _consoleHistoryCapacity = NormalizeConsoleHistoryCapacity(consoleBufferSize);
     }
 
     public async Task StartAsync(InstanceMetadata meta, string workingDir, string appRootPath)
@@ -129,6 +161,8 @@ public class ServerProcess : IServerProcess, IDisposable
             throw new InvalidOperationException($"Cannot start server — current state is {State}.");
 
         _serverType = meta.ServerType;
+        _consolePollClassifier.Reset();
+        lock (_consoleOutputLock) _consoleOutput.Clear();
         WorkingDirectory = workingDir;
         CloseSessionLog();
         InitializeSessionLog(workingDir);
@@ -146,23 +180,46 @@ public class ServerProcess : IServerProcess, IDisposable
                 onStateChange: s => SetState(s),
                 cancellationToken: _startupCts.Token);
 
+            if (PaperclipCacheRecovery.ShouldAttempt(PreviousCrashAnalysis, PaperclipRepairAttempted))
+            {
+                PaperclipRepairAttempted = true;
+                int jarIndex = psi.ArgumentList.IndexOf("-jar");
+                if (jarIndex >= 0 && jarIndex + 1 < psi.ArgumentList.Count &&
+                    !psi.ArgumentList.Any(arg => arg.StartsWith("-DbundlerRepoDir", StringComparison.Ordinal)))
+                {
+                    string recovery = await Task.Run(() => PaperclipCacheRecovery.RepairWhileStopped(
+                        workingDir, psi.ArgumentList[jarIndex + 1], PreviousCrashAnalysis!.PaperclipCacheFile!,
+                        () => !_intentionalStop && (_process == null || _process.HasExited)));
+                    AppendOutput(recovery);
+                }
+            }
+            Process launchedProcess;
+            StreamReader stdout;
+            StreamReader stderr;
+            TaskCompletionSource<Task> readersReady;
             lock (_launchLock)
             {
                 _startupCts.Token.ThrowIfCancellationRequested();
                 if (_intentionalStop) throw new OperationCanceledException(_startupCts.Token);
                 SetState(ServerState.Starting);
-                _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                _process.Exited += OnProcessExited;
+                readersReady = _streamReadersReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                launchedProcess = _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                launchedProcess.Exited += OnProcessExited;
                 _operations.SetRunning(WorkingDirectory, true);
-                _process.Start();
+                launchedProcess.Start();
                 StartTime = DateTime.UtcNow;
+                // Capture the streams before queueing readers: a later process may
+                // replace this object, or disposal may close its streams.
+                stdout = launchedProcess.StandardOutput;
+                stderr = launchedProcess.StandardError;
             }
 
-            try { _jobObject.AddProcess(_process.Handle); }
+            try { _jobObject.AddProcess(launchedProcess.Handle); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to assign process to job object."); }
 
-            _ = Task.Run(() => ReadStreamAsync(_process.StandardOutput, false));
-            _ = Task.Run(() => ReadStreamAsync(_process.StandardError, true));
+            readersReady.TrySetResult(Task.WhenAll(
+                Task.Run(() => ReadStreamAsync(stdout, false)),
+                Task.Run(() => ReadStreamAsync(stderr, true))));
         }
         catch (OperationCanceledException)
         {
@@ -213,7 +270,9 @@ public class ServerProcess : IServerProcess, IDisposable
         }
     }
 
-    public async Task WriteInputAsync(string command)
+    public Task WriteInputAsync(string command) => WriteInputAsync(command, false);
+
+    private async Task WriteInputAsync(string command, bool periodicPoll)
     {
         if (_process == null || _process.HasExited)
         {
@@ -227,8 +286,20 @@ public class ServerProcess : IServerProcess, IDisposable
             {
                 if (_process != null && !_process.HasExited)
                 {
-                    await _process.StandardInput.WriteLineAsync(command);
-                    await _process.StandardInput.FlushAsync();
+                    _consolePollClassifier.RecordCommand(command, periodicPoll);
+                    if (periodicPoll) PublishConsoleLine(new ConsoleOutputLine("> list", false, true));
+                    try
+                    {
+                        await _process.StandardInput.WriteLineAsync(command);
+                        await _process.StandardInput.FlushAsync();
+                    }
+                    catch
+                    {
+                        // A partial write may already have reached the server. Never guess the response origin.
+                        if (periodicPoll || ConsolePollClassifier.IsListCommand(command))
+                            _consolePollClassifier.MarkUncertain();
+                        throw;
+                    }
                 }
             }
             finally
@@ -259,19 +330,8 @@ public class ServerProcess : IServerProcess, IDisposable
         AppendOutput(line, false);
     }
 
-    /// <summary>
-    /// Sends the "list" command to the server and marks the response for
-    /// console-display suppression.  All internal processing (player count,
-    /// session log, output buffer) continues normally — only the
-    /// <see cref="OnOutputLine"/> event is suppressed for the response lines.
-    /// Every <see cref="ListSuppressShowEvery"/>th response is still emitted
-    /// so the user knows the feature is active.
-    /// </summary>
-    public async Task WriteListCommandAsync()
-    {
-        Interlocked.Increment(ref _pendingAutoListCommands);
-        await WriteInputAsync("list");
-    }
+    /// <summary>Periodic PocketMC player polling, distinct from user commands.</summary>
+    public Task WriteListCommandAsync() => WriteInputAsync("list", true);
 
     public async Task StopAsync(int timeoutMs = 15000)
     {
@@ -358,7 +418,7 @@ public class ServerProcess : IServerProcess, IDisposable
             string? line;
             while ((line = await reader.ReadLineAsync()) != null)
             {
-                AppendOutput(line, isError);
+                AppendOutput(line, isError, fromServerStream: true);
                 if (!isError)
                 {
                     foreach (var kvp in _outputWaiters)
@@ -386,7 +446,7 @@ public class ServerProcess : IServerProcess, IDisposable
         }
     }
 
-    private void AppendOutput(string line, bool isError = false)
+    private void AppendOutput(string line, bool isError = false, bool fromServerStream = false)
     {
         string sanitizedLine = LogSanitizer.SanitizeConsoleLine(line);
         _outputBuffer.Enqueue(sanitizedLine);
@@ -401,7 +461,11 @@ public class ServerProcess : IServerProcess, IDisposable
             }
         }
 
-        if (isError) OnErrorLine?.Invoke(sanitizedLine);
+        if (isError)
+        {
+            PublishConsoleLine(new ConsoleOutputLine(sanitizedLine, true, false));
+            OnErrorLine?.Invoke(sanitizedLine);
+        }
         else
         {
             if (PlayerGamemodeLogParser.MightContainGamemode(sanitizedLine))
@@ -424,74 +488,23 @@ public class ServerProcess : IServerProcess, IDisposable
                 else if ((sanitizedLine.Contains("org.spongepowered.asm.mixin.") || sanitizedLine.Contains("cpw.mods.modlauncher") || sanitizedLine.Contains("Found mod file")) && !_hasLoggedMixinWarning)
                 {
                     _hasLoggedMixinWarning = true;
+                    PublishConsoleLine(new ConsoleOutputLine("[PocketMC Health Check] Forge is injecting Mixins and discovering mods. This is a CPU intensive phase and may take several minutes. The server is NOT frozen.", false, false));
                     OnOutputLine?.Invoke("[PocketMC Health Check] Forge is injecting Mixins and discovering mods. This is a CPU intensive phase and may take several minutes. The server is NOT frozen.");
                 }
                 else if ((sanitizedLine.Contains("Forge Mod Loader") || sanitizedLine.Contains("FML")) && sanitizedLine.Contains("preinitialization") && !_hasLoggedFmlWarning)
                 {
                     _hasLoggedFmlWarning = true;
+                    PublishConsoleLine(new ConsoleOutputLine("[PocketMC Health Check] FML Pre-Initialization started. Mod loading can take a significant amount of time depending on the modpack size...", false, false));
                     OnOutputLine?.Invoke("[PocketMC Health Check] FML Pre-Initialization started. Mod loading can take a significant amount of time depending on the modpack size...");
                 }
             }
 
             UpdatePlayerCount(sanitizedLine);
 
-            // Determine if this line should be hidden from the console UI.
-            if (!ShouldSuppressListLine(sanitizedLine))
-            {
-                OnOutputLine?.Invoke(sanitizedLine);
-            }
+            bool isPoll = fromServerStream && _consolePollClassifier.Classify(sanitizedLine, _serverType);
+            PublishConsoleLine(new ConsoleOutputLine(sanitizedLine, false, isPoll));
+            OnOutputLine?.Invoke(sanitizedLine);
         }
-    }
-
-    /// <summary>
-    /// Returns true when the line is part of an auto-generated "list"
-    /// command response and should be hidden from the console display.
-    /// </summary>
-    private bool ShouldSuppressListLine(string line)
-    {
-        // If we're in the middle of suppressing multi-line continuation,
-        // keep suppressing until the multi-line parse completes.
-        if (_suppressingListResponse && _pendingMultilinePlayerCount.HasValue)
-        {
-            return true;
-        }
-
-        // Check if this is a list-response header line.
-        bool isListResponse = IsListResponseLine(line);
-
-        if (isListResponse && Volatile.Read(ref _pendingAutoListCommands) > 0)
-        {
-            Interlocked.Decrement(ref _pendingAutoListCommands);
-            _autoListSuppressCounter++;
-
-            if (_autoListSuppressCounter >= ListSuppressShowEvery)
-            {
-                // Let this one through so the console shows periodic proof of life.
-                _autoListSuppressCounter = 0;
-                _suppressingListResponse = false;
-                return false;
-            }
-
-            // Suppress this response (and any continuation lines).
-            _suppressingListResponse = true;
-            return true;
-        }
-
-        // Not a list response — clear the suppression flag.
-        _suppressingListResponse = false;
-        return false;
-    }
-
-    /// <summary>
-    /// Detects whether a line is the header of a "list" command response
-    /// across all supported server types (Java, Bedrock, PocketMine).
-    /// </summary>
-    public static bool IsListResponseLine(string line)
-    {
-        // Fast path: all known list-response formats contain one of these.
-        return line.Contains("players online", StringComparison.OrdinalIgnoreCase) ||
-               line.Contains("Players connected", StringComparison.OrdinalIgnoreCase) ||
-               line.Contains("Online players", StringComparison.OrdinalIgnoreCase);
     }
 
     private void UpdatePlayerCount(string line)
@@ -568,10 +581,19 @@ public class ServerProcess : IServerProcess, IDisposable
         OnOnlinePlayersUpdated?.Invoke(snapshot, updatedAt);
     }
 
-    private void OnProcessExited(object? sender, EventArgs e)
+    private async void OnProcessExited(object? sender, EventArgs e)
     {
+        int exitCode = -1;
+        try { exitCode = (sender as Process)?.ExitCode ?? -1; }
+        catch (InvalidOperationException ex)
+        { _logger.LogDebug(ex, "Exit code unavailable for instance {InstanceId}.", InstanceId); }
+        // Fast failures can exit before the stderr reader sees the exception.
+        // Bound the drain in case an inherited stream handle remains open.
+        if (State == ServerState.Starting && !_intentionalStop && _streamReadersReady != null)
+        {
+            await DrainStartupOutputAsync(_streamReadersReady.Task, TimeSpan.FromSeconds(2), _logger).ConfigureAwait(false);
+        }
         _operations.SetRunning(WorkingDirectory, false);
-        int exitCode = _process?.ExitCode ?? -1;
         var snapshotLines = _outputBuffer.ToArray();
 
         var crashContext = new ServerCrashContext(
@@ -584,6 +606,8 @@ public class ServerProcess : IServerProcess, IDisposable
             snapshotLines);
 
         var analysis = ServerCrashDetector.Analyze(crashContext);
+        if (analysis.Category == CrashCategory.PaperclipCacheIntegrity && PaperclipRepairAttempted)
+            analysis.Summary = "The verified Paperclip download failed again. Automatic recovery is paused. Check network stability, disk space, and Mojang download access before starting manually; never use an unverified replacement.";
         LastCrashAnalysis = analysis;
 
         if (analysis.IsCrash)
@@ -603,6 +627,24 @@ public class ServerProcess : IServerProcess, IDisposable
 
         CloseSessionLog();
         OnExited?.Invoke(exitCode);
+    }
+
+    internal static async Task DrainStartupOutputAsync(Task<Task> readersReady, TimeSpan timeout, ILogger logger)
+    {
+        try
+        {
+            await readersReady.Unwrap().WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            logger.LogDebug(ex, "Timed out draining startup output; continuing crash analysis with captured logs.");
+        }
+        catch (Exception ex)
+        {
+            // A reader can fail or be cancelled during shutdown. Never let a
+            // fault in the drain escape an async process-exit event handler.
+            logger.LogWarning(ex, "Failed draining startup output; continuing crash analysis with captured logs.");
+        }
     }
 
     private void CloseSessionLog()

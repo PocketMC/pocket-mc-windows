@@ -705,13 +705,17 @@ public sealed partial class RemoteControlSettingsViewModel : ObservableObject, I
     [RelayCommand]
     private async Task CopyLocalUrl()
     {
-        await Infrastructure.ClipboardHelper.TrySetTextAsync(LocalUrl!);
+        string? url = LocalUrl;
+        if (string.IsNullOrWhiteSpace(url) || !await Infrastructure.ClipboardHelper.TrySetTextAsync(url, isCurrent: () => LocalUrl == url))
+            _dialogService.ShowMessage(L.T("Clipboard Error"), L.T("Failed to copy. The clipboard may be locked by another application."), PocketMC.Desktop.Core.Interfaces.DialogType.Warning);
     }
 
     [RelayCommand]
     private async Task CopyPublicUrl()
     {
-        await Infrastructure.ClipboardHelper.TrySetTextAsync(PublicUrl!);
+        string? url = PublicUrl;
+        if (string.IsNullOrWhiteSpace(url) || !await Infrastructure.ClipboardHelper.TrySetTextAsync(url, isCurrent: () => PublicUrl == url))
+            _dialogService.ShowMessage(L.T("Clipboard Error"), L.T("Failed to copy. The clipboard may be locked by another application."), PocketMC.Desktop.Core.Interfaces.DialogType.Warning);
     }
 
     [RelayCommand]
