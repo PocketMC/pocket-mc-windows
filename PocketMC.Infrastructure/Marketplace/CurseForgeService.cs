@@ -10,6 +10,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 
 using System.Linq;
+using System.Globalization;
 
 using System.Net;
 using PocketMC.Domain.Exceptions;
@@ -352,6 +353,7 @@ namespace PocketMC.Infrastructure.Marketplace
                 if (fileNode == null) return null;
 
                 var projectInfo = await GetProjectInfoAsync(projectId);
+                if (!await ResolveDownloadUrlAsync(fileNode, projectId, apiKey)) return null;
                 return MapToMarketplaceVersion(fileNode, projectInfo);
             }
             catch
@@ -399,11 +401,6 @@ namespace PocketMC.Infrastructure.Marketplace
             string fileName = fileNode["fileName"]?.ToString() ?? "mod.jar";
             string downloadUrl = fileNode["downloadUrl"]?.ToString() ?? "";
             
-            if (string.IsNullOrWhiteSpace(downloadUrl) && fileId > 0 && !string.IsNullOrWhiteSpace(fileName))
-            {
-                downloadUrl = $"{PocketMC.Infrastructure.Configuration.AppConfig.ProviderCurseForgeCdn}/files/{fileId / 1000}/{fileId % 1000}/{Uri.EscapeDataString(fileName)}";
-            }
-
             var v = new MarketplaceVersion
             {
                 Id = fileId.ToString(),
@@ -500,19 +497,21 @@ namespace PocketMC.Infrastructure.Marketplace
                 var matchingFiles = new List<JsonNode>();
                 foreach (var file in files)
                 {
-                    if (file == null) continue;
+                    if (file == null || file["isAvailable"]?.GetValue<bool>() == false) continue;
+                    if (string.Equals(projectInfo.ProjectType, "resourcepack", StringComparison.OrdinalIgnoreCase)
+                        && !FileSupportsMinecraftVersion(file, mcVersion)) continue;
                     if (string.IsNullOrWhiteSpace(loader) || FileSupportsLoader(file, loader))
                     {
                         matchingFiles.Add(file);
                     }
                 }
 
-                if (matchingFiles.Count == 0 && !string.IsNullOrWhiteSpace(loader))
+                if (matchingFiles.Count == 0)
                 {
                     return null;
                 }
 
-                IEnumerable<JsonNode> preferredPool = matchingFiles.Count > 0 ? matchingFiles : files.OfType<JsonNode>();
+                IEnumerable<JsonNode> preferredPool = matchingFiles;
                 if (string.Equals(projectInfo.ProjectType, "datapack", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(projectInfo.ProjectType, "resourcepack", StringComparison.OrdinalIgnoreCase) ||
                     string.Equals(projectInfo.ProjectType, "world", StringComparison.OrdinalIgnoreCase) ||
@@ -536,10 +535,12 @@ namespace PocketMC.Infrastructure.Marketplace
                     }
                 }
 
-                JsonNode? latestFile = SelectPreferredFile(preferredPool);
-                if (latestFile == null) return null;
-
-                return (latestFile, projectInfo);
+                foreach (var file in OrderPreferredFiles(preferredPool))
+                {
+                    if (await ResolveDownloadUrlAsync(file, projectId, apiKey))
+                        return (file, projectInfo);
+                }
+                return null;
             }
             catch
             {
@@ -549,7 +550,13 @@ namespace PocketMC.Infrastructure.Marketplace
 
         public async Task<ModrinthVersion?> GetLatestVersionAsync(string projectId, string mcVersion, string loader)
         {
-            var result = await GetLatestVersionWithProjectInfoAsync(projectId, mcVersion, loader);
+            if (string.IsNullOrWhiteSpace(mcVersion)) mcVersion = "";
+            (JsonNode File, MarketplaceProjectInfo Project)? result = null;
+            foreach (var candidate in ModrinthService.BuildMinecraftVersionCandidates(mcVersion))
+            {
+                result = await GetLatestVersionWithProjectInfoAsync(projectId, candidate, loader);
+                if (result != null) break;
+            }
             if (result == null) return null;
 
             var mv = MapToMarketplaceVersion(result.Value.File, result.Value.Project);
@@ -577,11 +584,64 @@ namespace PocketMC.Infrastructure.Marketplace
             };
         }
 
-        private static JsonNode? SelectPreferredFile(IEnumerable<JsonNode?> files)
+        // CurseForge documents gameVersion as a string, not a floating-point number.
+        // Preserve exact release labels (26.4 is distinct from 26.40, 26.4.1 and previews).
+        private static bool FileSupportsMinecraftVersion(JsonNode file, string minecraftVersion)
         {
-            var materialized = files.Where(file => file != null).Cast<JsonNode>().ToList();
-            return materialized.FirstOrDefault(file => MapReleaseType(file["releaseType"]).Equals("release", StringComparison.OrdinalIgnoreCase))
-                ?? materialized.FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(minecraftVersion) || minecraftVersion == "*")
+                return true;
+
+            bool Matches(JsonNode? node) => string.Equals(node?.ToString(), minecraftVersion,
+                StringComparison.OrdinalIgnoreCase);
+
+            return (file["gameVersions"] as JsonArray)?.Any(Matches) == true ||
+                   (file["sortableGameVersions"] as JsonArray)?.Any(version =>
+                       Matches(version?["gameVersionName"]) || Matches(version?["gameVersion"])) == true;
+        }
+
+        private static IEnumerable<JsonNode> OrderPreferredFiles(IEnumerable<JsonNode> files)
+        {
+            return files.OrderByDescending(file => MapReleaseType(file["releaseType"]) == "release")
+                .ThenByDescending(file => DateTimeOffset.TryParse(file["fileDate"]?.ToString(),
+                    CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date)
+                    ? date : DateTimeOffset.MinValue)
+                .ThenByDescending(file => long.TryParse(file["id"]?.ToString(), out long id) ? id : 0);
+        }
+
+        private async Task<bool> ResolveDownloadUrlAsync(JsonNode file, string projectId, string apiKey)
+        {
+            if (file["isAvailable"]?.GetValue<bool>() == false)
+                return false;
+
+            static bool IsDownloadUrl(string? value) =>
+                Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+                uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.UserInfo);
+
+            string? url = file["downloadUrl"]?.ToString();
+            if (IsDownloadUrl(url))
+                return true;
+
+            // An absent URL can mean distribution is restricted. Use only the official
+            // download-url endpoint; never construct a CDN path from an ID or filename.
+            if (!string.IsNullOrWhiteSpace(url) ||
+                !long.TryParse(projectId, out long modId) || modId <= 0 ||
+                !long.TryParse(file["id"]?.ToString(), out long fileId) || fileId <= 0)
+                return false;
+
+            using var request = new HttpRequestMessage(HttpMethod.Get,
+                $"{ApiBase}/mods/{modId}/files/{fileId}/download-url");
+            request.Headers.Add("x-api-key", apiKey);
+            using var response = await _httpClient.SendAsync(request);
+            if (!response.IsSuccessStatusCode)
+                return false;
+
+            var result = await response.Content.ReadFromJsonAsync<JsonNode>();
+            url = result?["data"]?.ToString();
+            if (!IsDownloadUrl(url))
+                return false;
+
+            file["downloadUrl"] = url;
+            return true;
         }
 
         private static string MapReleaseType(JsonNode? releaseTypeNode)

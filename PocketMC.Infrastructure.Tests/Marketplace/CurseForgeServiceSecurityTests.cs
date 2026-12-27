@@ -218,7 +218,7 @@ public sealed class CurseForgeServiceSecurityTests
         Assert.Null(version);
     }
 
-    private static CurseForgeService CreateService(string filesJson)
+    private static CurseForgeService CreateService(string filesJson, int classId = 0)
     {
         var appState = new ApplicationState();
         appState.ApplySettings(new AppSettings { CurseForgeApiKey = "test-key" });
@@ -228,8 +228,8 @@ public sealed class CurseForgeServiceSecurityTests
             string path = request.RequestUri?.AbsolutePath ?? "";
             if (path.EndsWith("/mods/200", StringComparison.OrdinalIgnoreCase))
             {
-                return MarketplaceHttpResponses.Json("""
-                { "data": { "id": 200, "name": "Test Project", "slug": "test-project" } }
+                return MarketplaceHttpResponses.Json($$"""
+                { "data": { "id": 200, "name": "Test Project", "slug": "test-project", "classId": {{classId}} } }
                 """);
             }
 
@@ -387,6 +387,91 @@ public sealed class CurseForgeServiceSecurityTests
         Assert.Equal(2, requestedUris.Count);
         Assert.Contains("gameVersion=1.21.1", requestedUris[0]);
         Assert.Contains("gameVersion=1.21", requestedUris[1]);
+    }
+    [Fact]
+    public async Task ResourcePack26_4_ChoosesNewestExactAvailableRelease_NotMismatchedOrUnavailableFile()
+    {
+        var service = CreateService("""
+        [
+          {"id":801,"modId":200,"fileName":"wrong.zip","downloadUrl":"https://cdn.example/wrong.zip","gameVersions":["26.40"],"fileDate":"2026-12-26T00:00:00Z","releaseType":1},
+          {"id":802,"modId":200,"fileName":"blocked.zip","downloadUrl":null,"gameVersions":["26.4"],"fileDate":"2026-12-25T00:00:00Z","releaseType":1,"isAvailable":false},
+          {"id":803,"modId":200,"fileName":"older.zip","downloadUrl":"https://cdn.example/older.zip","gameVersions":["26.4"],"fileDate":"2026-12-20T00:00:00Z","releaseType":1},
+          {"id":804,"modId":200,"fileName":"newer.zip","downloadUrl":"https://cdn.example/newer.zip","gameVersions":["26.4"],"fileDate":"2026-12-22T00:00:00Z","releaseType":1}
+        ]
+        """, 12);
+
+        var version = await service.GetLatestVersionAsync("200", "26.4", "");
+        Assert.NotNull(version);
+        Assert.Equal("804", version.Id);
+        Assert.Equal("https://cdn.example/newer.zip", Assert.Single(version.Files).Url);
+    }
+
+    [Fact]
+    public async Task ResourcePack26_4_MissingDownloadUrlDoesNotInventCdnUrl()
+    {
+        var service = CreateService("""
+        [
+          {"id":805,"modId":200,"fileName":"blocked.zip","downloadUrl":null,"gameVersions":["26.4"],"releaseType":1}
+        ]
+        """, 12);
+
+        Assert.Null(await service.GetLatestVersionAsync("200", "26.4", ""));
+    }
+    [Fact]
+    public async Task ResourcePack26_4_SearchResultUsesNumericProjectIdAndOfficialDownloadEndpoint()
+    {
+        var appState = new ApplicationState();
+        appState.ApplySettings(new AppSettings { CurseForgeApiKey = "test-key" });
+        var requests = new List<string>();
+        using var client = new HttpClient(new MarketplaceDelegateHttpMessageHandler((request, _) =>
+        {
+            string path = request.RequestUri!.PathAndQuery;
+            requests.Add(path);
+            if (path.StartsWith("/v1/mods/search?", StringComparison.Ordinal))
+                return MarketplaceHttpResponses.Json("""
+                    {"data":[{"id":200,"name":"Test Resource Pack","slug":"test-resource-pack"}]}
+                    """);
+            if (path == "/v1/mods/200")
+                return MarketplaceHttpResponses.Json("""
+                    {"data":{"id":200,"name":"Test Resource Pack","classId":12}}
+                    """);
+            if (path == "/v1/mods/200/files?gameVersion=26.4")
+                return MarketplaceHttpResponses.Json("""
+                    {"data":[{"id":806,"fileName":"pack.zip","downloadUrl":null,"isAvailable":true,
+                    "gameVersions":["Resource Pack"],"sortableGameVersions":[{"gameVersionName":"26.4","gameVersion":"26.4"}],"releaseType":1}]}
+                    """);
+            if (path == "/v1/mods/200/files/806/download-url")
+                return MarketplaceHttpResponses.Json("""
+                    {"data":"https://cdn.example/authorized-pack.zip"}
+                    """);
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }));
+        var service = new CurseForgeService(appState, client, new Moq.Mock<ICurseForgeApiKeyDialogService>().Object);
+
+        var hit = Assert.Single(await service.SearchAsync("12", "26.4", ""));
+        Assert.Equal("200", hit.ProjectId);
+        Assert.Equal("test-resource-pack", hit.Slug);
+        Assert.Contains("gameId=432&classId=12", requests[0]);
+        Assert.Contains("gameVersion=26.4", requests[0]);
+
+        var version = await service.GetLatestVersionAsync(hit.ProjectId, "26.4", "");
+        Assert.NotNull(version);
+        Assert.Equal("806", version.Id);
+        Assert.Equal("https://cdn.example/authorized-pack.zip", Assert.Single(version.Files).Url);
+        Assert.DoesNotContain(requests, path => path.Contains("test-resource-pack", StringComparison.Ordinal));
+        Assert.Contains("/v1/mods/200/files/806/download-url", requests);
+    }
+
+    [Fact]
+    public async Task ResourcePack26_4_ExplicitlyUnavailableFileNeverUsedEvenWithUrl()
+    {
+        var service = CreateService("""
+        [
+          {"id":807,"modId":200,"fileName":"blocked.zip","downloadUrl":"https://cdn.example/blocked.zip",
+           "gameVersions":["26.4"],"releaseType":1,"isAvailable":false}
+        ]
+        """, 12);
+        Assert.Null(await service.GetLatestVersionAsync("200", "26.4", ""));
     }
 }
 
