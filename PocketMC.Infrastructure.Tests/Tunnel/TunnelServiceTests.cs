@@ -9,6 +9,77 @@ namespace PocketMC.Infrastructure.Tests.Tunnel;
 
 public sealed class TunnelServiceTests
 {
+    [Theory]
+    [InlineData("transport=nethernet")]
+    [InlineData("# transport=raknet\nserver-port=19132")]
+    [InlineData("transport=unrecognized")]
+    public async Task ResolveTunnelAsync_WhenBdsTransportIsNotConfirmedRakNet_DoesNotContactPlayit(string properties)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        workspace.WritePlayitSecret();
+        string propertiesFile = Path.Combine(workspace.RootPath, "server.properties");
+        File.WriteAllText(propertiesFile, properties.Replace("\n", Environment.NewLine));
+        string original = File.ReadAllText(propertiesFile);
+        int calls = 0;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.BadRequest);
+        });
+        PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        TunnelService service = workspace.CreateTunnelService(apiClient, harness.Service);
+        var request = new PortCheckRequest(19132, PortProtocol.Udp,
+            instancePath: workspace.RootPath, bindingRole: PortBindingRole.BedrockServer,
+            engine: PortEngine.BedrockDedicated);
+
+        TunnelResolutionResult result = await service.ResolveTunnelAsync(request);
+        Assert.Equal(0, calls);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Error, result.Status);
+        Assert.Contains("WaterdogPE", result.ErrorMessage);
+        Assert.Equal(original, File.ReadAllText(propertiesFile));
+        TunnelResolutionResult polling = await service.PollForNewTunnelResultAsync(request, CancellationToken.None);
+        Assert.Equal(PortFailureCode.IncompatibleBedrockTransport, polling.FailureCode);
+        Assert.Equal(0, calls);
+    }
+    [Theory]
+    [InlineData("transport=raknet", PortEngine.BedrockDedicated, PortBindingRole.BedrockServer)]
+    [InlineData("transport=nethernet", PortEngine.PocketMine, PortBindingRole.PocketMineServer)]
+    [InlineData("transport=nethernet", PortEngine.Geyser, PortBindingRole.GeyserBedrock)]
+    public async Task ResolveTunnelAsync_WhenRakNetOrOtherEngine_UsesExistingPlayitFlow(
+        string properties, PortEngine engine, PortBindingRole role)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        workspace.WritePlayitSecret();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), properties);
+        int calls = 0;
+        PlayitApiClient apiClient = workspace.CreatePlayitApiClient(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        });
+        PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        TunnelService service = workspace.CreateTunnelService(apiClient, harness.Service);
+        var request = new PortCheckRequest(19132, PortProtocol.Udp,
+            instancePath: workspace.RootPath, bindingRole: role, engine: engine);
+        TunnelResolutionResult result = await service.ResolveTunnelAsync(request);
+        Assert.True(calls > 0);
+        Assert.Equal(PortFailureCode.PlayitTokenInvalid, result.FailureCode);
+    }
+
+    [Fact]
+    public void FindTunnelForRequest_WhenBds_IgnoresNetherNetTunnelType()
+    {
+        var request = new PortCheckRequest(19132, PortProtocol.Udp,
+            bindingRole: PortBindingRole.BedrockServer, engine: PortEngine.BedrockDedicated);
+        TunnelData[] tunnels =
+        [
+            new() { Port = 19132, Protocol = PortProtocol.Udp, TunnelType = "nethernet-with-signaling", PublicAddress = "nethernet.example.com" },
+            new() { Port = 19132, Protocol = PortProtocol.Udp, TunnelType = "minecraft-bedrock", PublicAddress = "raknet.example.com" }
+        ];
+        Assert.Equal("raknet.example.com", PlayitApiClient.FindTunnelForRequest(tunnels, request)?.PublicAddress);
+    }
     [Fact]
     public async Task ResolveTunnelAsync_WhenAgentIsOffline_ReturnsPlayitAgentOffline()
     {

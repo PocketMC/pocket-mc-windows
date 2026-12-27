@@ -145,6 +145,18 @@ namespace PocketMC.Desktop.Features.Tunnel
 
                     TunnelResolutionResult resolution = await ResolveTunnelWithWarmupAsync(request, allowAutoCreate: autoCreate);
 
+                    if (resolution.FailureCode == PortFailureCode.IncompatibleBedrockTransport)
+                    {
+                        _applicationState.ClearTunnelAddress(vm.Id);
+                        _dispatcher.Invoke(() =>
+                        {
+                            vm.TunnelAddress = null;
+                            vm.NumericTunnelAddress = null;
+                            vm.SetPortIssue(L.T("Bedrock transport"), resolution.ErrorMessage ?? string.Empty);
+                        });
+                        HandleResolutionError(vm.Name, request, resolution);
+                        break;
+                    }
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found)
                     {
                         if (!string.IsNullOrWhiteSpace(resolution.PublicAddress))
@@ -745,6 +757,14 @@ namespace PocketMC.Desktop.Features.Tunnel
 
         private void HandleResolutionError(string instanceName, PortCheckRequest request, TunnelResolutionResult resolution)
         {
+            if (resolution.FailureCode == PortFailureCode.IncompatibleBedrockTransport)
+            {
+                _dispatcher.Invoke(() => _dialogService.ShowMessage(
+                    L.T("Bedrock transport compatibility"),
+                    resolution.ErrorMessage ?? L.T("Check the Bedrock server transport."),
+                    DialogType.Warning));
+                return;
+            }
             if (resolution.RequiresClaim)
             {
                 PortCheckResult? result = resolution.ToPortCheckResult(request);

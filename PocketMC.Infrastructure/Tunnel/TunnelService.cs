@@ -126,6 +126,15 @@ namespace PocketMC.Infrastructure.Tunnel
 
         public async Task<TunnelResolutionResult> ResolveTunnelAsync(PortCheckRequest request, bool allowAutoCreate)
         {
+            if (BedrockTunnelCompatibility.GetLegacyTunnelWarning(request) is string transportWarning)
+            {
+                return new TunnelResolutionResult
+                {
+                    Status = TunnelResolutionResult.TunnelStatus.Error,
+                    FailureCode = PortFailureCode.IncompatibleBedrockTransport,
+                    ErrorMessage = transportWarning
+                };
+            }
             if (_agentService.State == PlayitAgentState.ReauthRequired)
             {
                 return new TunnelResolutionResult
@@ -579,6 +588,15 @@ namespace PocketMC.Infrastructure.Tunnel
 
         public async Task<TunnelResolutionResult> PollForNewTunnelResultAsync(PortCheckRequest request, CancellationToken cancellationToken, TimeSpan? timeout = null)
         {
+            if (BedrockTunnelCompatibility.GetLegacyTunnelWarning(request) is string transportWarning)
+            {
+                return new TunnelResolutionResult
+                {
+                    Status = TunnelResolutionResult.TunnelStatus.Error,
+                    FailureCode = PortFailureCode.IncompatibleBedrockTransport,
+                    ErrorMessage = transportWarning
+                };
+            }
             var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromMinutes(5));
             TunnelResolutionResult? lastFailure = null;
 

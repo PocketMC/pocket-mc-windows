@@ -256,6 +256,18 @@ namespace PocketMC.Desktop.Features.Dashboard
                     }
                     else
                     {
+                        if (vm.Metadata.ServerType?.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase) == true &&
+                            BedrockTunnelCompatibility.GetLegacyTunnelWarning(_registry.GetPath(vm.Id)) is string transportWarning)
+                        {
+                            _applicationState.ClearTunnelAddress(vm.Id);
+                            _ = _dispatcher.InvokeAsync(() =>
+                            {
+                                vm.TunnelAddress = null;
+                                vm.NumericTunnelAddress = null;
+                                vm.SetPortIssue(L.T("Bedrock transport"), transportWarning);
+                            });
+                            continue;
+                        }
                         var mainTunnel = result.Tunnels.FirstOrDefault(t =>
                             t.Port == mainPort &&
                             t.TunnelType == (isBedrock ? "minecraft-bedrock" : "minecraft-java"));

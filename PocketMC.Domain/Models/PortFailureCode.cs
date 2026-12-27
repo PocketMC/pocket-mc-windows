@@ -93,5 +93,8 @@ public enum PortFailureCode
     /// <summary>
     /// A port-related failure occurred, but it could not be classified more precisely.
     /// </summary>
-    UnknownPortFailure
+    UnknownPortFailure,
+
+    /// <summary>BDS transport cannot be exposed via the legacy Playit Bedrock tunnel.</summary>
+    IncompatibleBedrockTransport
 }

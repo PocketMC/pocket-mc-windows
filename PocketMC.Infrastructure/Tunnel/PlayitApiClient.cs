@@ -568,7 +568,10 @@ namespace PocketMC.Infrastructure.Tunnel
 
             IEnumerable<TunnelData> candidates = tunnels.Where(t =>
                 t.Port == request.Port &&
-                (!t.Protocol.HasValue || ProtocolsOverlap(t.Protocol.Value, request.Protocol)));
+                (!t.Protocol.HasValue || ProtocolsOverlap(t.Protocol.Value, request.Protocol)) &&
+                (!BedrockTunnelCompatibility.IsBds(request) ||
+                    string.Equals(t.TunnelType, "minecraft-bedrock", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(t.TunnelType, "udp", StringComparison.OrdinalIgnoreCase)));
 
             return candidates.FirstOrDefault(t => !string.IsNullOrWhiteSpace(t.PublicAddress))
                 ?? candidates.FirstOrDefault();

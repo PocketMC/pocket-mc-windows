@@ -367,6 +367,14 @@ namespace PocketMC.Desktop.Features.Settings
                         instancePath: ServerDir);
                 PortCheckRequest? geyserRequest = requests.FirstOrDefault(IsGeyserBedrockRequest);
 
+                // A legacy UDP address is not a valid NetherNet readiness signal.
+                if ((Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress)) &&
+                    Metadata.ServerType?.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase) == true &&
+                    BedrockTunnelCompatibility.GetLegacyTunnelWarning(ServerDir) is string transportWarning)
+                {
+                    PlayitAddress = transportWarning;
+                    return;
+                }
                 var result = await client.GetTunnelsAsync();
                 if (!result.Success)
                 {
