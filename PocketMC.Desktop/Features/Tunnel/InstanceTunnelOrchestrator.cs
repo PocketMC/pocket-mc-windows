@@ -481,7 +481,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                     _applicationState.SetTunnelAddress(vm.Id, address);
                     vm.TunnelAddress = address;
                     vm.NumericTunnelAddress = numericAddress;
-                    if (numericAddress != null)
+                    if (numericAddress != null || request.UseBedrockNetherNet)
                     {
                         _applicationState.SetNumericTunnelAddress(vm.Id, numericAddress);
                     }

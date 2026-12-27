@@ -154,6 +154,44 @@ public class PlayitApiClientTests : IDisposable
         Assert.Equal("127.0.0.1", tunnel.LocalIp);
     }
 
+    [Theory]
+    [InlineData("bedrock.example.com:26019")]
+    [InlineData("bedrock.example.com")]
+    [InlineData("bedrock.example.com:19132")]
+    public async Task GetTunnelsAsync_NetherNetUsesSignalHostInsteadOfGameplayAllocation(string address)
+    {
+        _appState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-key" };
+        string json = $$$$"""
+        {"status":"success","data":{"tunnels":[{
+            "id":"direct-bds","tunnel_type":"nethernet-with-signaling","user_enabled":true,
+            "connect_addresses":[{"type":"domain","value":"{{{{address}}}}"}],
+            "public_allocations":[{"type":"port","details":{"ip":"192.0.2.22","port":26019}}]
+        }]}}
+        """;
+        var client = CreateClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(json)
+        }));
+        var result = await client.GetTunnelsAsync();
+        var tunnel = Assert.Single(result.Tunnels);
+        Assert.Equal("bedrock.example.com:19132", tunnel.PublicAddress);
+        Assert.Null(tunnel.NumericAddress);
+    }
+
+    [Fact]
+    public async Task GetTunnelsAsync_NetherNetWithoutDomainDoesNotAdvertiseGameplayAllocation()
+    {
+        _appState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-key" };
+        var client = CreateClient((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"status":"success","data":{"tunnels":[{"id":"pending","tunnel_type":"nethernet-with-signaling","connect_addresses":[{"type":"addr4","value":"192.0.2.22:26019"}],"public_allocations":[{"type":"port","details":{"ip":"192.0.2.22","port":26019}}]}]}}""")
+        }));
+        var result = await client.GetTunnelsAsync();
+        var tunnel = Assert.Single(result.Tunnels);
+        Assert.False(tunnel.HasPublicAddress);
+        Assert.Null(tunnel.NumericAddress);
+    }
+
     [Fact]
     public async Task CreateTunnelAsync_WhenApiSucceeds_ReturnsTunnelId()
     {

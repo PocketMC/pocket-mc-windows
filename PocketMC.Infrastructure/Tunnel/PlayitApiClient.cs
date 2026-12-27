@@ -840,7 +840,8 @@ namespace PocketMC.Infrastructure.Tunnel
         private static TunnelData? NormalizeTunnel(PlayitAccountTunnelV1 tunnel)
         {
             int? localPort = ExtractLocalPort(tunnel.Origin);
-            string? publicAddress = ExtractPublicAddress(tunnel);
+            bool usesNetherNetSignaling = string.Equals(tunnel.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase);
+            string? publicAddress = usesNetherNetSignaling ? ExtractNetherNetSignalingAddress(tunnel) : ExtractPublicAddress(tunnel);
 
             // Allow tunnels without a resolved port (e.g. newly created / disabled)
             // but keep port = 0 as a signal they lack config data.
@@ -850,7 +851,7 @@ namespace PocketMC.Infrastructure.Tunnel
                 Name = tunnel.Name,
                 Port = localPort ?? 0,
                 PublicAddress = publicAddress ?? string.Empty,
-                NumericAddress = ExtractNumericAddress(tunnel),
+                NumericAddress = usesNetherNetSignaling ? null : ExtractNumericAddress(tunnel),
                 TunnelType = tunnel.TunnelType,
                 Protocol = InferProtocol(tunnel.TunnelType),
                 IsEnabled = tunnel.UserEnabled,
@@ -942,6 +943,29 @@ namespace PocketMC.Infrastructure.Tunnel
                     }
                 }
             }
+        }
+
+        // Playit direct BDS routes HTTP signaling by hostname on 19132; its allocated
+        // public port is for the gameplay transport, not the Minecraft join address.
+        private static string? ExtractNetherNetSignalingAddress(PlayitAccountTunnelV1 tunnel)
+        {
+            foreach (PlayitConnectAddress address in tunnel.ConnectAddresses)
+            {
+                if (!TryExtractDisplayAddress(address, out string? displayAddress) ||
+                    string.IsNullOrWhiteSpace(displayAddress) ||
+                    !Uri.TryCreate("http://" + displayAddress, UriKind.Absolute, out Uri? uri) ||
+                    uri.HostNameType != UriHostNameType.Dns ||
+                    uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" ||
+                    uri.Query.Length != 0 || uri.Fragment.Length != 0)
+                {
+                    continue;
+                }
+
+                return $"{uri.IdnHost}:19132";
+            }
+
+            // A numeric allocation cannot identify the hostname-routed signaling service.
+            return null;
         }
 
         private static string? ExtractPublicAddress(PlayitAccountTunnelV1 tunnel)

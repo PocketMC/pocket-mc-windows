@@ -28,9 +28,9 @@ public class ApplicationState
         lock (_tunnelLock) { return _tunnelAddresses.TryGetValue(instanceId, out var a) ? a : null; }
     }
 
-    public void SetNumericTunnelAddress(Guid instanceId, string address)
+    public void SetNumericTunnelAddress(Guid instanceId, string? address)
     {
-        lock (_tunnelLock) { _numericTunnelAddresses[instanceId] = address; }
+        lock (_tunnelLock) { if (address == null) _numericTunnelAddresses.Remove(instanceId); else _numericTunnelAddresses[instanceId] = address; }
     }
 
     public string? GetNumericTunnelAddress(Guid instanceId)

@@ -287,7 +287,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                         if (mainTunnel != null && !string.IsNullOrEmpty(mainTunnel.PublicAddress))
                         {
                             _applicationState.SetTunnelAddress(vm.Id, mainTunnel.PublicAddress);
-                            if (mainTunnel.NumericAddress != null)
+                            if (mainTunnel.NumericAddress != null || vm.Metadata.BedrockNetherNetEnabled)
                             {
                                 _applicationState.SetNumericTunnelAddress(vm.Id, mainTunnel.NumericAddress);
                             }
