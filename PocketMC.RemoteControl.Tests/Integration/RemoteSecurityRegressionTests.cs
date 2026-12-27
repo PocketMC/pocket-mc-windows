@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -25,7 +24,7 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
     private readonly HttpClient _client;
     private readonly RemoteDashboardHost _host;
     private readonly string _server;
-    private readonly int _port;
+    private int _port;
 
     public RemoteSecurityRegressionTests()
     {
@@ -34,8 +33,7 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
         var settings = _state.Settings.RemoteControl;
         settings.Enabled = true; settings.RequireAuthentication = true; settings.AccessMode = RemoteAccessMode.LanOnly;
         settings.Username = "owner"; settings.PasswordHash = _auth.HashPassword("owner-password");
-        using (var listener = new TcpListener(IPAddress.Loopback, 0)) { listener.Start(); _port = ((IPEndPoint)listener.LocalEndpoint).Port; }
-        settings.Port = _port;
+        settings.Port = 0;
         _user = new RemoteControlUser
         {
             Username = "restricted",
@@ -63,11 +61,13 @@ public sealed class RemoteSecurityRegressionTests : IAsyncLifetime
             new RemoteConsoleWebSocketHandler(_lifecycle.Object, _state), audit, new RemoteRequestLimiter(), _lifecycle.Object,
             new RemoteTunnelManager(_state, Array.Empty<IRemoteTunnelProvider>()), address, _auth, NullLogger<RemoteDashboardHost>.Instance,
             registry, new ServerConfigurationService(manager, detector));
-        _client = new HttpClient(new HttpClientHandler { CookieContainer = _cookies }) { BaseAddress = new Uri($"http://127.0.0.1:{_port}") };
+        _client = new HttpClient(new HttpClientHandler { CookieContainer = _cookies });
     }
     public async Task InitializeAsync()
     {
         await _host.StartAsync();
+        _port = _host.BoundPort;
+        _client.BaseAddress = new Uri($"http://127.0.0.1:{_port}");
         using var login = await _client.PostAsJsonAsync("/api/login", new { username = "restricted", password = "old-password" });
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
     }

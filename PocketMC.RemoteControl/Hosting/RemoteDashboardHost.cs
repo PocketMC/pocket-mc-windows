@@ -95,6 +95,10 @@ public sealed class RemoteDashboardHost
 
     public bool IsRunning => _app != null;
 
+    // Observe the actual bound endpoint after startup, including an OS-assigned test port.
+    internal int BoundPort => _app?.Urls.Select(url => new Uri(url).Port).Single()
+        ?? throw new InvalidOperationException("Remote Control host is not running.");
+
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         await _startGate.WaitAsync(cancellationToken);

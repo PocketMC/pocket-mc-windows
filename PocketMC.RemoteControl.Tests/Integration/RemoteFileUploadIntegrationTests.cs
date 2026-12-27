@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -28,7 +27,6 @@ public sealed class RemoteFileUploadIntegrationTests : IAsyncLifetime
     private readonly HttpClient _client;
     private readonly RemoteDashboardHost _host;
     private readonly string _serverDir;
-    private readonly int _port;
 
     public RemoteFileUploadIntegrationTests()
     {
@@ -43,12 +41,7 @@ public sealed class RemoteFileUploadIntegrationTests : IAsyncLifetime
         settings.Username = "owner";
         settings.PasswordHash = _auth.HashPassword("owner-pass");
 
-        using (var listener = new TcpListener(IPAddress.Loopback, 0))
-        {
-            listener.Start();
-            _port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        }
-        settings.Port = _port;
+        settings.Port = 0;
 
         _user = new RemoteControlUser
         {
@@ -84,15 +77,13 @@ public sealed class RemoteFileUploadIntegrationTests : IAsyncLifetime
             registry,
             new ServerConfigurationService(manager, detector));
 
-        _client = new HttpClient(new HttpClientHandler { CookieContainer = _cookies })
-        {
-            BaseAddress = new Uri($"http://127.0.0.1:{_port}")
-        };
+        _client = new HttpClient(new HttpClientHandler { CookieContainer = _cookies });
     }
 
     public async Task InitializeAsync()
     {
         await _host.StartAsync();
+        _client.BaseAddress = new Uri($"http://127.0.0.1:{_host.BoundPort}");
         using var login = await _client.PostAsJsonAsync("/api/login", new { username = "uploader", password = "upload-pass" });
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
     }
