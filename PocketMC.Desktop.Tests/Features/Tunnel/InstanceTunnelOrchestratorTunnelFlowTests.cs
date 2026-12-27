@@ -15,6 +15,23 @@ namespace PocketMC.Desktop.Tests.Features.Tunnel;
 
 public sealed class InstanceTunnelOrchestratorTunnelFlowTests
 {
+    [Fact]
+    public void NetherNetCardDoesNotShowAnUnavailableNumericAddressOrSkeleton()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        InstanceMetadata metadata = workspace.CreateInstance("Bedrock Test", serverType: "Bedrock (BDS)", minecraftVersion: "1.26.71");
+        metadata.BedrockNetherNetEnabled = true;
+        var vm = CreateCard(workspace, metadata);
+        vm.TunnelAddress = "bedrock.example.com:19132";
+        vm.IsTunnelResolving = true;
+        Assert.False(vm.ShowBedrockNumericSkeleton);
+        vm.NumericTunnelAddress = "192.0.2.1:26019";
+        Assert.False(vm.HasNumericTunnelAddress);
+        metadata.BedrockNetherNetEnabled = false;
+        vm.UpdateFromMetadata(metadata);
+        Assert.True(vm.HasNumericTunnelAddress);
+    }
+
     [Theory]
     [InlineData("transport=nethernet")]
     [InlineData("")]

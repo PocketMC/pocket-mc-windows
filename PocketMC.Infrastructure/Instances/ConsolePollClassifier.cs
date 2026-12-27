@@ -20,6 +20,7 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
     private bool _continuationIsPoll;
     private PlayerListContinuationStyle _style;
     private bool _uncertain;
+    private bool _hideTrailingBedrockBlank;
 
     public void RecordCommand(string command, bool isPoll)
     {
@@ -39,7 +40,7 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
                 }
                 isPoll = false;
             }
-            if (!isPoll) _continuationIsPoll = false;
+            if (!isPoll) { _continuationIsPoll = false; _hideTrailingBedrockBlank = false; }
             _pending.Enqueue((isPoll, Environment.TickCount64));
         }
     }
@@ -50,6 +51,12 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
         {
             CheckExpiry();
             if (_uncertain) return false;
+            bool bedrock = serverType.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase);
+            // BDS emits one bare blank line after its list response. Mark it only
+            // when the immediately preceding complete response was an automatic poll.
+            bool trailingBlank = _hideTrailingBedrockBlank;
+            _hideTrailingBedrockBlank = false;
+            if (bedrock && trailingBlank && string.IsNullOrWhiteSpace(line)) return true;
             // Strip known bracketed logging tags, not chat/plugin message prefixes.
             string payload;
             try { payload = LogPrefix.Replace(line.Trim(), string.Empty).Trim(); }
@@ -62,6 +69,7 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
                     IsUnambiguousContinuation(payload, name))
                 {
                     _remaining--;
+                    _hideTrailingBedrockBlank = bedrock && _remaining == 0 && _continuationIsPoll;
                     return _continuationIsPoll;
                 }
                 _remaining = 0;
@@ -78,6 +86,7 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
                 _style = response.ContinuationStyle;
                 _continuationIsPoll = isPoll;
             }
+            _hideTrailingBedrockBlank = bedrock && isPoll && response.IsComplete;
             return isPoll;
         }
     }
@@ -105,6 +114,7 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
         {
             _uncertain = true;
             _pending.Clear();
+            _hideTrailingBedrockBlank = false;
             _remaining = 0;
         }
     }
@@ -114,6 +124,7 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
         lock (_gate)
         {
             _pending.Clear();
+            _hideTrailingBedrockBlank = false;
             _remaining = 0;
             _uncertain = false;
         }

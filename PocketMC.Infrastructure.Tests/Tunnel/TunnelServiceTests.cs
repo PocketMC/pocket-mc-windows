@@ -183,6 +183,130 @@ public sealed class TunnelServiceTests
     }
 
     [Fact]
+    public void FindTunnelForRequest_DoesNotBorrowAnotherInstancesNetherNetTunnel()
+    {
+        var owner = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var request = new PortCheckRequest(19132, PortProtocol.TcpAndUdp, instanceId: owner,
+            engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true);
+        TunnelData Candidate(Guid id, int port) => new()
+        {
+            Id = id.ToString(), Name = $"pocketmc-{id:N}-nethernet", Port = port,
+            TunnelType = "nethernet-with-signaling", AgentId = "ours", IsEnabled = true,
+            HasAgentOrigin = true, LocalIp = "127.0.0.1", PublicAddress = "bedrock.example.com:19132"
+        };
+        Assert.Null(PlayitApiClient.FindTunnelForRequest(new[] { Candidate(other, 19132), Candidate(owner, 19133) }, request, "ours"));
+        Assert.Equal(owner.ToString(), PlayitApiClient.FindTunnelForRequest(new[] { Candidate(other, 19132), Candidate(owner, 19132) }, request, "ours")?.Id);
+        Assert.Null(PlayitApiClient.FindTunnelForRequest(new[] { Candidate(owner, 19132), Candidate(owner, 19133) }, request, "ours"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveTunnelAsync_SecondServerGetsOwnTunnelWithoutChangingFirst(bool allowCreate)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), "server-port=19132\nserver-udp-ports=19132\ntransport=nethernet\nonline-mode=true\n");
+        workspace.AppState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-test-key", AgentId = "our-agent" };
+        Guid firstOwner = Guid.NewGuid(), secondOwner = Guid.NewGuid();
+        string firstId = Guid.NewGuid().ToString(), secondId = Guid.NewGuid().ToString();
+        int createCalls = 0;
+        var client = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tunnels/create")
+            {
+                createCalls++;
+                Assert.True(allowCreate);
+                using var payload = JsonDocument.Parse(req.Content!.ReadAsStream());
+                Assert.Equal($"pocketmc-{secondOwner:N}-nethernet", payload.RootElement.GetProperty("name").GetString());
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { status = "success", data = new { id = secondId } })) };
+            }
+            Assert.Equal("/v1/tunnels/list", req.RequestUri.AbsolutePath);
+            object MakeTunnel(Guid owner, string id, string host) => new
+            {
+                id, name = $"pocketmc-{owner:N}-nethernet", tunnel_type = "nethernet-with-signaling", user_enabled = true,
+                connect_addresses = new[] { new { type = "domain", value = host } },
+                origin = new { type = "agent", details = new { agent_id = "our-agent", config_data = new { fields = new[] {
+                    new { name = "local_ip", value = "127.0.0.1" }, new { name = "local_port", value = "19132" }
+                } } } }
+            };
+            var tunnels = new List<object> { MakeTunnel(firstOwner, firstId, "first.example.com") };
+            if (createCalls > 0) tunnels.Add(MakeTunnel(secondOwner, secondId, "second.example.com"));
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { status = "success", data = new { tunnels } })) };
+        });
+        var harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        var service = workspace.CreateTunnelService(client, harness.Service);
+        var request = new PortCheckRequest(19132, PortProtocol.TcpAndUdp, instanceId: secondOwner,
+            instancePath: workspace.RootPath, engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true);
+        var result = await service.ResolveTunnelAsync(request, allowCreate);
+        if (allowCreate)
+        {
+            Assert.Equal(TunnelResolutionResult.TunnelStatus.AutoCreated, result.Status);
+            Assert.Equal(secondId, result.TunnelId);
+            Assert.Equal("second.example.com:19132", result.PublicAddress);
+            Assert.Equal(1, createCalls);
+        }
+        else
+        {
+            Assert.Equal(TunnelResolutionResult.TunnelStatus.Error, result.Status);
+            Assert.Null(result.PublicAddress);
+            Assert.Equal(0, createCalls);
+        }
+    }
+
+    [Fact]
+    public async Task ResolveTunnelAsync_RebindsOnlyOwnedNetherNetAfterLocalPortChanges()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), "server-port=19133\nserver-udp-ports=19133\ntransport=nethernet\nonline-mode=true\n");
+        workspace.AppState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-test-key", AgentId = "our-agent" };
+        Guid owner = Guid.NewGuid();
+        string ownedId = Guid.NewGuid().ToString();
+        string ownedName = $"pocketmc-{owner:N}-nethernet";
+        int port = 19132, updates = 0;
+        var client = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tunnels/config")
+            {
+                updates++;
+                using var payload = JsonDocument.Parse(req.Content!.ReadAsStream());
+                Assert.Equal(ownedId, payload.RootElement.GetProperty("tunnel_id").GetString());
+                Assert.Equal(JsonValueKind.Null, payload.RootElement.GetProperty("new_agent_id").ValueKind);
+                var fields = payload.RootElement.GetProperty("new_config").GetProperty("fields").EnumerateArray()
+                    .ToDictionary(x => x.GetProperty("name").GetString()!, x => x.GetProperty("value").GetString());
+                Assert.Equal("19133", fields["local_port"]);
+                Assert.Equal("127.0.0.1", fields["local_ip"]);
+                Assert.Equal("true", fields["route_udp_to_outgoing_ip4"]);
+                port = 19133;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"status":"success"}""") };
+            }
+            Assert.Equal("/v1/tunnels/list", req.RequestUri.AbsolutePath);
+            var body = JsonSerializer.Serialize(new { status = "success", data = new { tunnels = new[] {
+                new { id = ownedId, name = ownedName, tunnel_type = "nethernet-with-signaling", user_enabled = true,
+                    connect_addresses = new[] { new { type = "domain", value = "owned.example.com:26019" } },
+                    origin = new { type = "agent", details = new { agent_id = "our-agent", config_data = new { fields = new[] {
+                        new { name = "local_ip", value = "127.0.0.1" }, new { name = "local_port", value = port.ToString() },
+                        new { name = "route_udp_to_outgoing_ip4", value = "true" }
+                    } } } } }
+            } } });
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body) };
+        });
+        var harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        var service = workspace.CreateTunnelService(client, harness.Service);
+        var request = new PortCheckRequest(19133, PortProtocol.TcpAndUdp, instanceId: owner,
+            instancePath: workspace.RootPath, engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true);
+        var result = await service.ResolveTunnelAsync(request);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Found, result.Status);
+        Assert.Equal(ownedId, result.TunnelId);
+        Assert.Equal("owned.example.com:19132", result.PublicAddress);
+        Assert.Equal(1, updates);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Found, (await service.ResolveTunnelAsync(request)).Status);
+        Assert.Equal(1, updates);
+    }
+
+    [Fact]
     public async Task ResolveTunnelAsync_NetherNetUsesVerifiedApiPayloadAndExactCreatedId()
     {
         using var workspace = new PortReliabilityTestWorkspace();

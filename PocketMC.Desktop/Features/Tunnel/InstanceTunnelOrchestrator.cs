@@ -165,6 +165,20 @@ namespace PocketMC.Desktop.Features.Tunnel
                     if (BedrockTunnelCompatibility.IsBds(request))
                         ClearBedrockNotice(vm.Id);
 
+                    // An online local server can still lack its own public tunnel.
+                    // Do not leave a stale or borrowed address on the card.
+                    if (request.UseBedrockNetherNet && resolution.Status != TunnelResolutionResult.TunnelStatus.Found &&
+                        resolution.Status != TunnelResolutionResult.TunnelStatus.AutoCreated)
+                    {
+                        _applicationState.ClearTunnelAddress(vm.Id);
+                        _dispatcher.Invoke(() =>
+                        {
+                            vm.TunnelAddress = null;
+                            vm.NumericTunnelAddress = null;
+                            vm.SetPortIssue(L.T("Bedrock online play"), resolution.ErrorMessage ?? L.T("Playit tunnel is not ready."));
+                        });
+                    }
+
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found)
                     {
                         if (!string.IsNullOrWhiteSpace(resolution.PublicAddress))

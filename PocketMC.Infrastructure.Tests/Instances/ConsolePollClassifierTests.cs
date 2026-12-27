@@ -64,6 +64,28 @@ public class ConsolePollClassifierTests
         Assert.False(filter.Classify("There are 0 of a max of 20 players online:", "Vanilla"));
     }
     [Fact]
+    public void BedrockPollTrailingBlankIsHiddenButManualAndUnrelatedBlanksRemain()
+    {
+        var filter = new ConsolePollClassifier(new PlayerListParser());
+        const string bds = "Bedrock (BDS)";
+        filter.RecordCommand("list", true);
+        Assert.True(filter.Classify("There are 0/20 players online:", bds));
+        Assert.True(filter.Classify("", bds));
+        Assert.False(filter.Classify("", bds));
+        filter.RecordCommand("list", false);
+        Assert.False(filter.Classify("There are 0/20 players online:", bds));
+        Assert.False(filter.Classify("", bds));
+        filter.RecordCommand("list", true);
+        Assert.True(filter.Classify("There are 1/20 players online:", bds));
+        Assert.True(filter.Classify("Alice", bds));
+        Assert.True(filter.Classify("", bds));
+        filter.RecordCommand("list", true);
+        Assert.True(filter.Classify("There are 0/20 players online:", bds));
+        Assert.False(filter.Classify("Server started", bds));
+        Assert.False(filter.Classify("", bds));
+    }
+
+    [Fact]
     public void ProcessPipelinePreservesRawOutputAndPlayerParsingWhenPollIsClassified()
     {
         using var process = new ServerProcess(Guid.NewGuid(), null!, null!, new PlayerListParser(),

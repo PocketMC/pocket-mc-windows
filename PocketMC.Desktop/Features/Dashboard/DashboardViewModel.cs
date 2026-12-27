@@ -274,7 +274,7 @@ namespace PocketMC.Desktop.Features.Dashboard
                         var mainTunnel = vm.Metadata.BedrockNetherNetEnabled &&
                             vm.Metadata.ServerType?.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase) == true
                             ? PlayitApiClient.FindTunnelForRequest(result.Tunnels,
-                                new PortCheckRequest(mainPort, PortProtocol.TcpAndUdp, engine: PortEngine.BedrockDedicated,
+                                new PortCheckRequest(mainPort, PortProtocol.TcpAndUdp, instanceId: vm.Id, engine: PortEngine.BedrockDedicated,
                                     useBedrockNetherNet: true), _playitApiClient.GetAgentId())
                             : result.Tunnels.FirstOrDefault(t =>
                                 t.Port == mainPort && t.TunnelType == (isBedrock ? "minecraft-bedrock" : "minecraft-java"));

@@ -103,8 +103,9 @@ namespace PocketMC.Infrastructure.Tunnel
         private readonly PlayitAgentService _agentService;
         private readonly ILogger<TunnelService> _logger;
         // A timed-out POST may have been accepted by Playit. Never submit a second automatic request
-        // for the same agent and port in this session, even if the next list has not caught up.
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Agent, int Port), byte> _netherNetAttempts = new();
+        // for the same agent and instance in this session, even if the next list has not caught up.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Agent, string Owner), byte> _netherNetAttempts = new();
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Agent, string Tunnel, int Port), byte> _netherNetRebindAttempts = new();
 
         public TunnelService(PlayitApiClient apiClient, PlayitAgentService agentService, ILogger<TunnelService> logger)
         {
@@ -234,19 +235,30 @@ namespace PocketMC.Infrastructure.Tunnel
                     ExistingTunnels = result.Tunnels
                 };
             }
-            if (request.UseBedrockNetherNet && BedrockTunnelCompatibility.IsBds(request) &&
-                (string.IsNullOrWhiteSpace(_apiClient.GetAgentId()) ||
-                 result.Tunnels.Any(t =>
-                     string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase) &&
-                     (t.Port == request.Port || (request.InstanceId.HasValue &&
-                         string.Equals(t.Name, $"pocketmc-{request.InstanceId.Value:N}-nethernet", StringComparison.OrdinalIgnoreCase))))))
+            if (request.UseBedrockNetherNet && BedrockTunnelCompatibility.IsBds(request))
             {
-                return new TunnelResolutionResult
+                string? agentId = _apiClient.GetAgentId();
+                var owned = PlayitApiClient.FindNamedNetherNetTunnels(result.Tunnels, request);
+                if (string.IsNullOrWhiteSpace(agentId) || owned.Length > 1 ||
+                    (owned.Length == 1 && !PlayitApiClient.IsCompatibleNetherNetOrigin(owned[0], agentId)))
+                    return NetherNetConflict("The instance's NetherNet tunnel is disabled, ambiguous or assigned to another origin. Check the Playit dashboard before retrying.");
+
+                // Do not silently adopt an existing manual tunnel or one belonging to a
+                // different agent. Other PocketMC-managed tunnels keep their own identity.
+                bool unrelatedAtPort = result.Tunnels.Any(t =>
+                    string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase) &&
+                    t.Port == request.Port &&
+                    (!request.InstanceId.HasValue || !PlayitApiClient.IsManagedNetherNetName(t.Name) ||
+                     !PlayitApiClient.IsCompatibleNetherNetOrigin(t, agentId)));
+                if (unrelatedAtPort)
+                    return NetherNetConflict("A separate or disabled NetherNet tunnel already points to this port. Check the Playit dashboard before retrying.");
+
+                if (owned.Length == 1 && request.InstanceId.HasValue)
                 {
-                    Status = TunnelResolutionResult.TunnelStatus.Error,
-                    ErrorMessage = "A NetherNet tunnel is disabled, points to a different origin, or the current agent is unknown. Check Playit before creating another tunnel.",
-                    FailureCode = PortFailureCode.PublicReachabilityFailure
-                };
+                    if (!allowAutoCreate)
+                        return NetherNetConflict("This instance's NetherNet tunnel still points to its previous local port.");
+                    return await RebindOwnedNetherNetAsync(request, owned[0], agentId);
+                }
             }
 
             if (!allowAutoCreate)
@@ -318,11 +330,9 @@ namespace PocketMC.Infrastructure.Tunnel
             if (string.Equals(tunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.Ordinal))
             {
                 // Stable short name for reconciliation after a lost response.
-                tunnelName = request.InstanceId.HasValue
-                    ? $"pocketmc-{request.InstanceId.Value:N}-nethernet"
-                    : $"pocketmc-nethernet-{request.Port}";
+                tunnelName = PlayitApiClient.NetherNetTunnelName(request);
                 string? agentId = _apiClient.GetAgentId();
-                if (string.IsNullOrWhiteSpace(agentId) || !_netherNetAttempts.TryAdd((agentId, request.Port), 0))
+                if (string.IsNullOrWhiteSpace(agentId) || !_netherNetAttempts.TryAdd((agentId, tunnelName), 0))
                     return new TunnelResolutionResult
                     {
                         Status = TunnelResolutionResult.TunnelStatus.Error,
@@ -428,9 +438,49 @@ namespace PocketMC.Infrastructure.Tunnel
             };
         }
 
+        private static TunnelResolutionResult NetherNetConflict(string message) => new()
+        {
+            Status = TunnelResolutionResult.TunnelStatus.Error,
+            ErrorMessage = message,
+            FailureCode = PortFailureCode.PublicReachabilityFailure
+        };
+
+        private async Task<TunnelResolutionResult> RebindOwnedNetherNetAsync(PortCheckRequest request, TunnelData owned, string agentId)
+        {
+            var attemptKey = (agentId, owned.Id, request.Port);
+            if (!_netherNetRebindAttempts.TryAdd(attemptKey, 0))
+                return NetherNetConflict("A NetherNet port update was already attempted. Check the Playit dashboard before retrying.");
+
+            // Only the deterministic, enabled, same-agent instance tunnel reaches this path.
+            // Do not delete/create, rename, enable a disabled tunnel, or touch other tunnels.
+            TunnelActionResult action = await _apiClient.RebindNetherNetTunnelAsync(owned, request.Port);
+            if (!action.Success)
+            {
+                // A timeout can be ambiguous. Re-list once, never resubmit blindly.
+                TunnelListResult refreshed = await _apiClient.GetTunnelsAsync();
+                TunnelData? resolved = refreshed.Success
+                    ? PlayitApiClient.FindTunnelForRequest(refreshed.Tunnels, request, agentId) : null;
+                if (resolved?.Id == owned.Id && !string.IsNullOrWhiteSpace(resolved.PublicAddress))
+                {
+                    _netherNetRebindAttempts.TryRemove(attemptKey, out _);
+                    return Found(resolved, refreshed.Tunnels);
+                }
+                return NetherNetConflict("Playit could not confirm the instance's NetherNet port update. Check the tunnel's local port in the dashboard.");
+            }
+
+            TunnelResolutionResult? confirmed = await PollForPublicAddressAsync(request, TunnelResolutionResult.TunnelStatus.Found, owned.Id);
+            if (confirmed != null)
+            {
+                _netherNetRebindAttempts.TryRemove(attemptKey, out _);
+                return confirmed;
+            }
+            return NetherNetConflict("Playit has not confirmed the updated NetherNet address yet. Check the dashboard.");
+        }
+
         private async Task<TunnelResolutionResult?> PollForPublicAddressAsync(
             PortCheckRequest request,
-            TunnelResolutionResult.TunnelStatus successStatus)
+            TunnelResolutionResult.TunnelStatus successStatus,
+            string? expectedId = null)
         {
             for (int attempt = 0; attempt < 30; attempt++)
             {
@@ -443,7 +493,8 @@ namespace PocketMC.Infrastructure.Tunnel
                 }
 
                 TunnelData? matching = PlayitApiClient.FindTunnelForRequest(refreshed.Tunnels, request, _apiClient.GetAgentId());
-                if (matching != null && !string.IsNullOrWhiteSpace(matching.PublicAddress))
+                if (matching != null && !string.IsNullOrWhiteSpace(matching.PublicAddress) &&
+                    (expectedId == null || string.Equals(matching.Id, expectedId, StringComparison.OrdinalIgnoreCase)))
                 {
                     return new TunnelResolutionResult
                     {
