@@ -125,4 +125,3 @@ internal sealed class ConsolePollClassifier(PlayerListParser parser)
             MarkUncertain();
     }
 }
-

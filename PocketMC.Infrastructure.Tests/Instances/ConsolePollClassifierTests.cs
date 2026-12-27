@@ -90,4 +90,39 @@ public class ConsolePollClassifierTests
         Assert.Equal(new[] { "Alice" }, process.OnlinePlayerNames);
         Assert.Equal(1, process.PlayerCount);
     }
+    [Fact]
+    public void ConfiguredHistoryAboveDiagnosticBufferReplaysWithoutDuplicatesOrLoss()
+    {
+        var state = new PocketMC.Application.Services.Shell.ApplicationState();
+        state.Settings.ConsoleBufferSize = 6000;
+        var manager = new ServerProcessManager(null!, null!, null!, null!, new PlayerListParser(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ServerProcessManager>.Instance,
+            Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance, state);
+        Guid id = Guid.NewGuid();
+        try
+        {
+            manager.SetRunningForTest(id);
+            var process = manager.GetProcess(id)!;
+            for (int i = 0; i < 6001; i++) process.EmitConsoleOutput($"line {i:D4}");
+            var visible = new List<ServerProcess.ConsoleOutputLine>();
+            Assert.Equal(6000, process.SubscribeConsoleOutput(visible.Add, 6000));
+            Assert.Equal("line 0001", visible[0].Text);
+            process.EmitConsoleOutput("live line");
+            Assert.Equal(6001, visible.Count);
+            Assert.Equal("live line", visible[^1].Text);
+            Assert.Equal(visible.Count, visible.Select(line => line.Text).Distinct().Count());
+            Assert.Equal(5000, process.OutputBuffer.Count());
+            process.UnsubscribeConsoleOutput(visible.Add);
+            process.EmitConsoleOutput("detached");
+            Assert.Equal(6001, visible.Count);
+        }
+        finally { manager.ReleaseInstance(id); }
+    }
+    [Theory]
+    [InlineData(0, 5000)]
+    [InlineData(-1, 5000)]
+    [InlineData(6000, 6000)]
+    [InlineData(int.MaxValue, 100000)]
+    public void ConsoleHistoryCapacityIsBounded(int requested, int expected)
+        => Assert.Equal(expected, ServerProcess.NormalizeConsoleHistoryCapacity(requested));
 }

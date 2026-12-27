@@ -51,6 +51,11 @@ public class ServerProcess : IServerProcess, IDisposable
     private readonly SemaphoreSlim _stdinLock = new(1, 1);
     private StreamWriter? _sessionLogWriter;
     private const int MAX_BUFFER_LINES = 5000;
+    private const int MAX_CONSOLE_HISTORY_LINES = 100_000;
+    private readonly int _consoleHistoryCapacity;
+
+    public static int NormalizeConsoleHistoryCapacity(int requestedLines)
+        => requestedLines <= 0 ? MAX_BUFFER_LINES : Math.Min(requestedLines, MAX_CONSOLE_HISTORY_LINES);
     private readonly object _playerListLock = new();
     private List<string> _onlinePlayerNames = new();
     private List<string> _pendingMultilinePlayerNames = new();
@@ -70,11 +75,11 @@ public class ServerProcess : IServerProcess, IDisposable
     public sealed record ConsoleOutputLine(string Text, bool IsError, bool IsPeriodicPoll);
 
     // Subscribe and replay atomically so reopening the live console keeps provenance.
-    public int SubscribeConsoleOutput(Action<ConsoleOutputLine> listener, int maxLines)
+    public int SubscribeConsoleOutput(Action<ConsoleOutputLine> listener, int maxLines, Action<ConsoleOutputLine>? replayListener = null)
     {
         lock (_consoleOutputLock)
         {
-            foreach (var line in _consoleOutput.TakeLast(Math.Max(1, maxLines))) listener(line);
+            foreach (var line in _consoleOutput.TakeLast(Math.Max(1, maxLines))) (replayListener ?? listener)(line);
             ConsoleLine += listener;
             return Math.Min(_consoleOutput.Count, Math.Max(1, maxLines));
         }
@@ -89,7 +94,7 @@ public class ServerProcess : IServerProcess, IDisposable
     {
         lock (_consoleOutputLock)
         {
-            if (_consoleOutput.Count >= MAX_BUFFER_LINES) _consoleOutput.Dequeue();
+            if (_consoleOutput.Count >= _consoleHistoryCapacity) _consoleOutput.Dequeue();
             _consoleOutput.Enqueue(line);
             ConsoleLine?.Invoke(line);
         }
@@ -135,7 +140,8 @@ public class ServerProcess : IServerProcess, IDisposable
         JobObject jobObject,
         ServerLaunchConfigurator launchConfigurator,
         PlayerListParser playerListParser,
-        ILogger<ServerProcess> logger)
+        ILogger<ServerProcess> logger,
+        int consoleBufferSize = MAX_BUFFER_LINES)
     {
         InstanceId = instanceId;
         _jobObject = jobObject;
@@ -143,6 +149,7 @@ public class ServerProcess : IServerProcess, IDisposable
         _playerListParser = playerListParser;
         _consolePollClassifier = new ConsolePollClassifier(playerListParser);
         _logger = logger;
+        _consoleHistoryCapacity = NormalizeConsoleHistoryCapacity(consoleBufferSize);
     }
 
     public async Task StartAsync(InstanceMetadata meta, string workingDir, string appRootPath)

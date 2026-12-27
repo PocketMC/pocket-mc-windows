@@ -228,8 +228,7 @@ namespace PocketMC.Desktop.Features.Console
             _logger = logger;
 
             _hidePeriodicListPolling = _applicationState.Settings.HidePeriodicListPolling;
-            _maxLogLines = _applicationState.Settings.ConsoleBufferSize;
-            if (_maxLogLines <= 0) _maxLogLines = 5000;
+            _maxLogLines = ServerProcess.NormalizeConsoleHistoryCapacity(_applicationState.Settings.ConsoleBufferSize);
 
             InitializeComponent();
             DataContext = this;

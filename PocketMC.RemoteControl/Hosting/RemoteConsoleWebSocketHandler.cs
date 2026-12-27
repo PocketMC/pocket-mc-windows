@@ -4,6 +4,8 @@ using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using PocketMC.Application.Interfaces;
 using PocketMC.Application.Interfaces.Instances;
+using PocketMC.Application.Services.Shell;
+using PocketMC.Infrastructure.Instances;
 
 namespace PocketMC.RemoteControl.Hosting;
 
@@ -12,10 +14,12 @@ public sealed class RemoteConsoleWebSocketHandler
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     private readonly IServerLifecycleService _lifecycleService;
+    private readonly ApplicationState? _applicationState;
 
-    public RemoteConsoleWebSocketHandler(IServerLifecycleService lifecycleService)
+    public RemoteConsoleWebSocketHandler(IServerLifecycleService lifecycleService, ApplicationState? applicationState = null)
     {
         _lifecycleService = lifecycleService;
+        _applicationState = applicationState;
     }
 
     public async Task HandleAsync(HttpContext context, Guid instanceId, Func<bool>? isAuthorized = null)
@@ -57,17 +61,29 @@ public sealed class RemoteConsoleWebSocketHandler
             SingleWriter = false
         });
 
-        // Replay history directly to WebSocket first
-        foreach (string line in process.OutputBuffer.ToArray())
-        {
-            channel.Writer.TryWrite(("history", line));
-        }
-
+        // The real process keeps command provenance for both history and live console output.
+        // Generic IServerProcess implementations cannot establish it; preserve their raw feed.
         void OnOutput(string line) => channel.Writer.TryWrite(("stdout", line));
         void OnError(string line) => channel.Writer.TryWrite(("stderr", line));
-
-        process.OnOutputLine += OnOutput;
-        process.OnErrorLine += OnError;
+        void WriteConsoleLine(string type, ServerProcess.ConsoleOutputLine output)
+        {
+            if (output.IsPeriodicPoll && (_applicationState?.Settings.HidePeriodicListPolling ?? true)) return;
+            channel.Writer.TryWrite((type, output.Text));
+        }
+        void OnConsoleOutput(ServerProcess.ConsoleOutputLine output) => WriteConsoleLine(output.IsError ? "stderr" : "stdout", output);
+        var typedProcess = process as ServerProcess;
+        if (typedProcess != null)
+        {
+            // Keep the remote history bound at the prior 5,000 raw-line tail; replay
+            // and live subscription share one lock so no lines are missed or duplicated.
+            typedProcess.SubscribeConsoleOutput(OnConsoleOutput, 5000, line => WriteConsoleLine("history", line));
+        }
+        else
+        {
+            foreach (string line in process.OutputBuffer.ToArray()) channel.Writer.TryWrite(("history", line));
+            process.OnOutputLine += OnOutput;
+            process.OnErrorLine += OnError;
+        }
 
         var sendTask = Task.Run(async () =>
         {
@@ -113,8 +129,12 @@ public sealed class RemoteConsoleWebSocketHandler
         catch (WebSocketException) when (cts.IsCancellationRequested) { }
         finally
         {
-            process.OnOutputLine -= OnOutput;
-            process.OnErrorLine -= OnError;
+            if (typedProcess != null) typedProcess.UnsubscribeConsoleOutput(OnConsoleOutput);
+            else
+            {
+                process.OnOutputLine -= OnOutput;
+                process.OnErrorLine -= OnError;
+            }
             channel.Writer.TryComplete();
             cts.Cancel();
             await sendTask;
