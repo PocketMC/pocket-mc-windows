@@ -154,7 +154,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                             vm.NumericTunnelAddress = null;
                             vm.SetPortIssue(L.T("Bedrock transport"), resolution.ErrorMessage ?? string.Empty);
                         });
-                        HandleResolutionError(vm.Name, request, resolution);
+                        await HandleResolutionErrorAsync(vm.Name, request, resolution);
                         break;
                     }
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.Found)
@@ -179,7 +179,7 @@ namespace PocketMC.Desktop.Features.Tunnel
 
                     if (resolution.Status == TunnelResolutionResult.TunnelStatus.FoundPendingAllocation)
                     {
-                        HandleResolutionError(vm.Name, request, resolution);
+                        await HandleResolutionErrorAsync(vm.Name, request, resolution);
                         continue;
                     }
 
@@ -225,7 +225,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                             continue;
                         }
 
-                        HandleResolutionError(vm.Name, request, resolution);
+                        await HandleResolutionErrorAsync(vm.Name, request, resolution);
                     }
                 }
             }
@@ -755,14 +755,22 @@ namespace PocketMC.Desktop.Features.Tunnel
             }
         }
 
-        private void HandleResolutionError(string instanceName, PortCheckRequest request, TunnelResolutionResult resolution)
+        private async Task HandleResolutionErrorAsync(string instanceName, PortCheckRequest request, TunnelResolutionResult resolution)
         {
             if (resolution.FailureCode == PortFailureCode.IncompatibleBedrockTransport)
             {
-                _dispatcher.Invoke(() => _dialogService.ShowMessage(
-                    L.T("Bedrock transport compatibility"),
-                    resolution.ErrorMessage ?? L.T("Check the Bedrock server transport."),
-                    DialogType.Warning));
+                // This is an optional online-play setup step, not a server startup failure.
+                await _dispatcher.InvokeAsync(async () =>
+                {
+                    await _dialogService.ShowDialogAsync(
+                        L.T("Bedrock online play"),
+                        L.T("Automatic Playit setup was skipped because this server may need NetherNet. This does not affect server startup or local network access.")
+                            + "\n\n" + L.T("To invite friends over the internet, follow Playit's setup guide. Your server settings and existing tunnels are unchanged."),
+                        DialogType.Information,
+                        primaryButtonText: L.T("Got it"),
+                        linkText: L.T("Open Playit NetherNet setup guide"),
+                        linkUrl: BedrockTunnelCompatibility.SetupGuide);
+                });
                 return;
             }
             if (resolution.RequiresClaim)
