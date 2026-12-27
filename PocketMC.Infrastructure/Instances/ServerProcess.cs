@@ -162,25 +162,33 @@ public class ServerProcess : IServerProcess, IDisposable
                     AppendOutput(recovery);
                 }
             }
+            Process launchedProcess;
+            StreamReader stdout;
+            StreamReader stderr;
+            TaskCompletionSource<Task> readersReady;
             lock (_launchLock)
             {
                 _startupCts.Token.ThrowIfCancellationRequested();
                 if (_intentionalStop) throw new OperationCanceledException(_startupCts.Token);
                 SetState(ServerState.Starting);
-                _streamReadersReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                _process.Exited += OnProcessExited;
+                readersReady = _streamReadersReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                launchedProcess = _process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                launchedProcess.Exited += OnProcessExited;
                 _operations.SetRunning(WorkingDirectory, true);
-                _process.Start();
+                launchedProcess.Start();
                 StartTime = DateTime.UtcNow;
+                // Capture the streams before queueing readers: a later process may
+                // replace this object, or disposal may close its streams.
+                stdout = launchedProcess.StandardOutput;
+                stderr = launchedProcess.StandardError;
             }
 
-            try { _jobObject.AddProcess(_process.Handle); }
+            try { _jobObject.AddProcess(launchedProcess.Handle); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to assign process to job object."); }
 
-            _streamReadersReady!.TrySetResult(Task.WhenAll(
-                Task.Run(() => ReadStreamAsync(_process.StandardOutput, false)),
-                Task.Run(() => ReadStreamAsync(_process.StandardError, true))));
+            readersReady.TrySetResult(Task.WhenAll(
+                Task.Run(() => ReadStreamAsync(stdout, false)),
+                Task.Run(() => ReadStreamAsync(stderr, true))));
         }
         catch (OperationCanceledException)
         {
@@ -588,13 +596,15 @@ public class ServerProcess : IServerProcess, IDisposable
 
     private async void OnProcessExited(object? sender, EventArgs e)
     {
-        int exitCode = _process?.ExitCode ?? -1;
+        int exitCode = -1;
+        try { exitCode = (sender as Process)?.ExitCode ?? -1; }
+        catch (InvalidOperationException ex)
+        { _logger.LogDebug(ex, "Exit code unavailable for instance {InstanceId}.", InstanceId); }
         // Fast failures can exit before the stderr reader sees the exception.
         // Bound the drain in case an inherited stream handle remains open.
         if (State == ServerState.Starting && !_intentionalStop && _streamReadersReady != null)
         {
-            try { await _streamReadersReady.Task.Unwrap().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
-            catch (TimeoutException) { }
+            await DrainStartupOutputAsync(_streamReadersReady.Task, TimeSpan.FromSeconds(2), _logger).ConfigureAwait(false);
         }
         _operations.SetRunning(WorkingDirectory, false);
         var snapshotLines = _outputBuffer.ToArray();
@@ -630,6 +640,24 @@ public class ServerProcess : IServerProcess, IDisposable
 
         CloseSessionLog();
         OnExited?.Invoke(exitCode);
+    }
+
+    internal static async Task DrainStartupOutputAsync(Task<Task> readersReady, TimeSpan timeout, ILogger logger)
+    {
+        try
+        {
+            await readersReady.Unwrap().WaitAsync(timeout).ConfigureAwait(false);
+        }
+        catch (TimeoutException ex)
+        {
+            logger.LogDebug(ex, "Timed out draining startup output; continuing crash analysis with captured logs.");
+        }
+        catch (Exception ex)
+        {
+            // A reader can fail or be cancelled during shutdown. Never let a
+            // fault in the drain escape an async process-exit event handler.
+            logger.LogWarning(ex, "Failed draining startup output; continuing crash analysis with captured logs.");
+        }
     }
 
     private void CloseSessionLog()
