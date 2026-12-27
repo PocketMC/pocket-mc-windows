@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace PocketMC.Desktop.Infrastructure;
@@ -17,7 +18,7 @@ namespace PocketMC.Desktop.Infrastructure;
 /// This helper provides:
 /// <list type="bullet">
 ///   <item>Retry with short delays so transient locks resolve.</item>
-///   <item>A reentrancy guard so spam-clicking can't queue competing calls.</item>
+///   <item>Serialized asynchronous writes so a later copy is not silently discarded.</item>
 ///   <item>Swallows all clipboard exceptions on the final attempt to guarantee no crash.</item>
 /// </list>
 /// </summary>
@@ -26,39 +27,40 @@ public static class ClipboardHelper
     private const int DefaultMaxRetries = 3;
     private const int DefaultRetryDelayMs = 50;
 
-    private static volatile bool _busy;
+    private static readonly SemaphoreSlim ClipboardGate = new(1, 1);
 
     /// <summary>
     /// Safely copies <paramref name="text"/> to the clipboard with retry logic.
     /// Returns <c>true</c> if the text was successfully placed on the clipboard.
     /// Never throws.
     /// </summary>
-    public static async Task<bool> TrySetTextAsync(string text, int maxRetries = DefaultMaxRetries, int retryDelayMs = DefaultRetryDelayMs)
+    public static Task<bool> TrySetTextAsync(string text, int maxRetries = DefaultMaxRetries, int retryDelayMs = DefaultRetryDelayMs, Func<bool>? isCurrent = null) => TrySetTextAsync(text, System.Windows.Clipboard.SetText, Task.Delay, maxRetries, retryDelayMs, isCurrent);
+
+    internal static async Task<bool> TrySetTextAsync(string text, Action<string> setText, Func<int, Task> delay, int maxRetries = DefaultMaxRetries, int retryDelayMs = DefaultRetryDelayMs, Func<bool>? isCurrent = null)
     {
-        if (string.IsNullOrEmpty(text))
+        if (string.IsNullOrWhiteSpace(text) || maxRetries <= 0 || retryDelayMs < 0)
             return false;
 
-        // Reentrancy guard — drop concurrent calls from spam-clicking
-        if (_busy)
-            return false;
-
-        _busy = true;
+        // Preserve the caller's STA dispatcher across waits and retries.
+        await ClipboardGate.WaitAsync();
         try
         {
             for (int attempt = 0; attempt < maxRetries; attempt++)
             {
                 try
                 {
-                    System.Windows.Clipboard.SetText(text);
+                    if (isCurrent != null && !isCurrent())
+                        return false;
+                    setText(text);
                     return true;
                 }
                 catch (System.Runtime.InteropServices.COMException) when (attempt < maxRetries - 1)
                 {
-                    await Task.Delay(retryDelayMs);
+                    await delay(retryDelayMs);
                 }
                 catch (System.Runtime.InteropServices.ExternalException) when (attempt < maxRetries - 1)
                 {
-                    await Task.Delay(retryDelayMs);
+                    await delay(retryDelayMs);
                 }
                 catch (Exception)
                 {
@@ -71,7 +73,7 @@ public static class ClipboardHelper
         }
         finally
         {
-            _busy = false;
+            ClipboardGate.Release();
         }
     }
 }

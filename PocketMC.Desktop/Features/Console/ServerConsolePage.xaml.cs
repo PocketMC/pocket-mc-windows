@@ -973,7 +973,9 @@ namespace PocketMC.Desktop.Features.Console
         {
             if (!string.IsNullOrEmpty(TxtCrashLog.Text))
             {
-                await PocketMC.Desktop.Infrastructure.ClipboardHelper.TrySetTextAsync(TxtCrashLog.Text);
+                bool ok = await PocketMC.Desktop.Infrastructure.ClipboardHelper.TrySetTextAsync(TxtCrashLog.Text);
+                if (!ok)
+                    PocketMC.Desktop.Infrastructure.AppDialog.ShowWarning(L.T("Clipboard Error"), L.T("Failed to copy. The clipboard may be locked by another application."));
             }
         }
 

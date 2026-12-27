@@ -504,7 +504,7 @@ namespace PocketMC.Desktop.Features.Tunnel
         {
             if (sender is Wpf.Ui.Controls.Button btn && btn.Tag is string address && !string.IsNullOrEmpty(address))
             {
-                bool ok = await Infrastructure.ClipboardHelper.TrySetTextAsync(address);
+                bool ok = await Infrastructure.ClipboardHelper.TrySetTextAsync(address, isCurrent: () => btn.IsLoaded && Equals(btn.Tag, address));
                 if (ok)
                 {
                     btn.Icon = new Wpf.Ui.Controls.SymbolIcon { Symbol = Wpf.Ui.Controls.SymbolRegular.Checkmark24 };
@@ -518,7 +518,8 @@ namespace PocketMC.Desktop.Features.Tunnel
                 }
                 else
                 {
-                    _logger.LogWarning("Failed to copy tunnel address to clipboard (clipboard locked).");
+                    _logger.LogWarning("Failed to copy tunnel address to clipboard.");
+                    AppDialog.ShowWarning(L.T("Clipboard Error"), L.T("Failed to copy. The clipboard may be locked by another application."));
                 }
             }
         }

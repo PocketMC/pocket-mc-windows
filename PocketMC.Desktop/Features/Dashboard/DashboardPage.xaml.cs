@@ -86,47 +86,51 @@ namespace PocketMC.Desktop.Features.Dashboard
             }
         }
 
-        private async void BtnCopyIp_Click(object sender, RoutedEventArgs e)
+        private async void BtnCopyIp_Click(object sender, RoutedEventArgs e) =>
+            await CopyAddressAsync(sender, vm => vm.HasTunnelAddress ? vm.TunnelAddress : null);
+
+        private async void BtnCopyLanIp_Click(object sender, RoutedEventArgs e) =>
+            await CopyAddressAsync(sender, vm => vm.HasLanAddress ? vm.LanAddressDisplayText : null);
+
+        private async void BtnCopyNumericIp_Click(object sender, RoutedEventArgs e) =>
+            await CopyAddressAsync(sender, vm => vm.HasNumericTunnelAddress ? vm.NumericTunnelAddress : null);
+
+        private async void BtnCopyBedrockNumericIp_Click(object sender, RoutedEventArgs e) =>
+            await CopyAddressAsync(sender, vm => vm.HasBedrockNumericTunnelAddress ? vm.BedrockNumericTunnelAddress : null);
+
+        private async void BtnCopyBedrockIp_Click(object sender, RoutedEventArgs e) =>
+            await CopyAddressAsync(sender, vm => vm.IsBedrockServer ? vm.TunnelAddress : vm.HasGeyser ? vm.BedrockTunnelAddress : null);
+
+        private async Task CopyAddressAsync(object sender, Func<InstanceCardViewModel, string?> getAddress)
         {
-            if (sender is FrameworkElement fe && fe.DataContext is InstanceCardViewModel vm && vm.HasTunnelAddress)
+            if (sender is not FrameworkElement element || element.DataContext is not InstanceCardViewModel vm)
+                return;
+
+            string? address = getAddress(vm);
+            if (string.IsNullOrWhiteSpace(address))
             {
-                await TrySetClipboardText(vm.TunnelAddress!);
-                await ShowCopiedFeedback(fe);
+                ShowCopyError();
+                return;
             }
-        }
 
-        private async void BtnCopyLanIp_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is FrameworkElement fe && fe.DataContext is InstanceCardViewModel vm && vm.HasLanAddress)
+            // The card, tunnel, or LAN address may change while another write holds the gate
+            // or while a retry waits. Never place the old address on the clipboard.
+            bool IsCurrent() => ReferenceEquals(element.DataContext, vm) &&
+                string.Equals(getAddress(vm), address, StringComparison.Ordinal);
+
+            bool copied = await ClipboardHelper.TrySetTextAsync(address, isCurrent: IsCurrent);
+            if (!copied)
             {
-                await TrySetClipboardText(vm.LanAddressDisplayText!);
-                await ShowCopiedFeedback(fe);
+                ShowCopyError();
+                return;
             }
+
+            if (IsCurrent())
+                await ShowCopiedFeedback(element);
         }
 
-        private async void BtnCopyNumericIp_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is FrameworkElement fe && fe.DataContext is InstanceCardViewModel vm && vm.HasNumericTunnelAddress)
-            {
-                await TrySetClipboardText(vm.NumericTunnelAddress!);
-                await ShowCopiedFeedback(fe);
-            }
-        }
-
-        private async void BtnCopyBedrockNumericIp_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is FrameworkElement fe && fe.DataContext is InstanceCardViewModel vm && vm.HasBedrockNumericTunnelAddress)
-            {
-                await TrySetClipboardText(vm.BedrockNumericTunnelAddress!);
-                await ShowCopiedFeedback(fe);
-            }
-        }
-
-
-        private Task TrySetClipboardText(string text)
-        {
-            return Infrastructure.ClipboardHelper.TrySetTextAsync(text);
-        }
+        private static void ShowCopyError() =>
+            AppDialog.ShowWarning(L.T("Clipboard Error"), L.T("Failed to copy. The clipboard may be locked by another application."));
 
         private async Task ShowCopiedFeedback(FrameworkElement element)
         {
@@ -134,32 +138,17 @@ namespace PocketMC.Desktop.Features.Dashboard
             {
                 if (btn.Tag?.ToString() == "Copying") return;
                 btn.Tag = "Copying";
-                
+
                 var oldForeground = btn.Foreground;
+                var oldIcon = btn.Icon;
                 btn.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.Checkmark24);
                 btn.Foreground = System.Windows.Media.Brushes.LimeGreen;
-                
-                await System.Threading.Tasks.Task.Delay(1000);
-                
-                btn.Icon = new Wpf.Ui.Controls.SymbolIcon(Wpf.Ui.Controls.SymbolRegular.Copy16);
+
+                await Task.Delay(1000);
+
+                btn.Icon = oldIcon;
                 btn.Foreground = oldForeground;
                 btn.Tag = null;
-            }
-        }
-
-        private async void BtnCopyBedrockIp_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is FrameworkElement fe && fe.DataContext is InstanceCardViewModel vm)
-            {
-                string addressToCopy = vm.HasGeyser && !string.IsNullOrEmpty(vm.BedrockTunnelAddress) ? vm.BedrockTunnelAddress : vm.BedrockIpDisplayText;
-                if (vm.IsBedrockAddressLocal || string.IsNullOrWhiteSpace(addressToCopy)) return;
-
-                await TrySetClipboardText(addressToCopy);
-
-                // Keep the property nulling clean so we can read the raw string for saving
-                vm.ShowBedrockAddressCopiedFeedback();
-                await System.Threading.Tasks.Task.Delay(1500);
-                vm.ClearBedrockAddressCopiedFeedback();
             }
         }
 
