@@ -110,6 +110,54 @@ public sealed class TunnelServiceTests
         Assert.Empty(Directory.GetFiles(workspace.RootPath, "*.bak"));
     }
 
+    [Theory]
+    [InlineData("1.26.60.0")]
+    [InlineData("1.26.70.0")]
+    [InlineData("1.26.71.1")]
+    public void PrepareNetherNetConfiguration_AcceptsVerifiedModernBinaryWithoutOptionalKeys(string installedVersion)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        string file = Path.Combine(workspace.RootPath, "server.properties");
+        const string original = "# existing BDS configuration\nserver-port=19132\nonline-mode=true\nallow-list=true\nlevel-name=world\n";
+        File.WriteAllText(file, original);
+        string backup = BedrockTunnelCompatibility.PrepareNetherNetConfiguration(workspace.RootPath, 19132, Version.Parse(installedVersion));
+        Assert.Equal(original, File.ReadAllText(backup));
+        Assert.Null(BedrockTunnelCompatibility.GetNetherNetWarning(workspace.RootPath, 19132));
+        Assert.Contains("transport=nethernet", File.ReadAllText(file));
+        Assert.Contains("server-udp-ports=19132", File.ReadAllText(file));
+        Assert.Contains("online-mode=true", File.ReadAllText(file));
+        Assert.Contains("allow-list=true", File.ReadAllText(file));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("1.26.59.0")]
+    [InlineData("1.21.100.0")]
+    [InlineData("0.0.0.0")]
+    public void PrepareNetherNetConfiguration_StillRejectsUnknownOrOlderBinaryWithoutOptionalKeys(string? installedVersion)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        string file = Path.Combine(workspace.RootPath, "server.properties");
+        const string original = "server-port=19132\nonline-mode=true\n";
+        File.WriteAllText(file, original);
+        Version? version = installedVersion is null ? null : Version.Parse(installedVersion);
+        Assert.Throws<InvalidOperationException>(() => BedrockTunnelCompatibility.PrepareNetherNetConfiguration(workspace.RootPath, 19132, version));
+        Assert.Equal(original, File.ReadAllText(file));
+        Assert.Empty(Directory.GetFiles(workspace.RootPath, "*.bak"));
+    }
+
+    [Fact]
+    public void PrepareNetherNetConfiguration_ModernBinaryDoesNotPermitOfflineAuthentication()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        string file = Path.Combine(workspace.RootPath, "server.properties");
+        const string original = "server-port=19132\nonline-mode=false\n";
+        File.WriteAllText(file, original);
+        Assert.Throws<InvalidOperationException>(() => BedrockTunnelCompatibility.PrepareNetherNetConfiguration(workspace.RootPath, 19132, new Version(1,26,71,1)));
+        Assert.Equal(original, File.ReadAllText(file));
+        Assert.Empty(Directory.GetFiles(workspace.RootPath, "*.bak"));
+    }
+
     [Fact]
     public void FindTunnelForRequest_NetherNetOnlyAcceptsCurrentEnabledLoopbackAgent()
     {

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Globalization;
+using System.Diagnostics;
 using PocketMC.Domain.Security;
 using PocketMC.Application.Services.Instances;
 using PocketMC.Application.Services.Networking;
@@ -44,7 +45,33 @@ public static class BedrockTunnelCompatibility
     }
 
     /// <summary>Called only after confirmation for a stopped server. Never edits worlds or authentication.</summary>
-    public static string PrepareNetherNetConfiguration(string directory, int port)
+    public static string PrepareNetherNetConfiguration(string directory, int port) =>
+        PrepareNetherNetConfiguration(directory, port, ReadInstalledBdsVersion(directory));
+
+    // The official server guide supports NetherNet on BDS 26.60+, whose Windows
+    // file version uses the 1.26.60.x form. 26.70+ defaults UDP to server-port.
+    // https://help.minecraft.net/hc/en-us/articles/49914677714957
+    // https://www.minecraft.net/en-us/article/minecraft--bedrock-edition-26-70-changelog
+    internal static bool SupportsNetherNetVersion(Version? version) =>
+        version is not null && version.Major == 1 && version >= new Version(1, 26, 60);
+
+    private static Version? ReadInstalledBdsVersion(string directory)
+    {
+        try
+        {
+            string executable = Path.Combine(directory, "bedrock_server.exe");
+            PathSafety.RequireNoLinks(executable);
+            if (!File.Exists(executable)) return null;
+            var info = FileVersionInfo.GetVersionInfo(executable);
+            return new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    internal static string PrepareNetherNetConfiguration(string directory, int port, Version? installedVersion)
     {
         if (port is < 1024 or > 65535) throw new InvalidOperationException("Use a valid non-privileged Bedrock server port.");
         string file = Path.Combine(directory, "server.properties");
@@ -57,8 +84,10 @@ public static class BedrockTunnelCompatibility
             throw new InvalidOperationException("Online play requires online-mode=true. PocketMC will not change authentication automatically.");
         properties.TryGetValue("transport", out var transport);
         bool netherNet = string.Equals(transport?.Trim(), "nethernet", StringComparison.OrdinalIgnoreCase);
-        if (!properties.ContainsKey("server-udp-ports") && !netherNet)
-            throw new InvalidOperationException("This server configuration does not confirm NetherNet support. Update Bedrock Dedicated Server first.");
+        if (!properties.ContainsKey("server-udp-ports") && !netherNet && !SupportsNetherNetVersion(installedVersion))
+            throw new InvalidOperationException(installedVersion is null
+                ? "PocketMC could not verify NetherNet support from the installed Bedrock executable or configuration. Verify that BDS 26.60 or newer is installed."
+                : "This Bedrock executable does not confirm NetherNet support. Update to BDS 26.60 or newer first.");
         if (!string.IsNullOrWhiteSpace(transport) && !netherNet && !string.Equals(transport.Trim(), "raknet", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("This server has an unrecognized transport. No settings were changed.");
         if (!properties.TryGetValue("server-port", out var savedPort) || !int.TryParse(savedPort, out int currentPort) || currentPort != port)
