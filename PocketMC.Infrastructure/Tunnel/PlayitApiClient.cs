@@ -100,7 +100,9 @@ namespace PocketMC.Infrastructure.Tunnel
         public string TunnelTypeDisplay => TunnelType switch
         {
             "minecraft-java" => "Minecraft Java",
-            "minecraft-bedrock" => "Minecraft Bedrock",
+            "minecraft-bedrock" => "Minecraft Bedrock (RakNet)",
+            "nethernet-with-signaling" => "Minecraft Bedrock (NetherNet)",
+            "nethernet" => "NetherNet (Geyser / WaterdogPE)",
             "mc-simple-voice-chat" => "Simple Voice Chat",
             _ => TunnelType ?? "Unknown"
         };
@@ -553,7 +555,7 @@ namespace PocketMC.Infrastructure.Tunnel
             }
         }
 
-        public static TunnelData? FindTunnelForRequest(IEnumerable<TunnelData> tunnels, PortCheckRequest request)
+        public static TunnelData? FindTunnelForRequest(IEnumerable<TunnelData> tunnels, PortCheckRequest request, string? currentAgentId = null)
         {
             bool isSimpleVoiceChat = request.BindingRole == PortBindingRole.SimpleVoiceChat ||
                                      request.Engine == PortEngine.SimpleVoiceChat;
@@ -566,8 +568,19 @@ namespace PocketMC.Infrastructure.Tunnel
                     : null;
             }
 
+            if (BedrockTunnelCompatibility.IsBds(request) && request.UseBedrockNetherNet)
+            {
+                if (string.IsNullOrWhiteSpace(currentAgentId)) return null;
+                return tunnels.FirstOrDefault(t => t.Port == request.Port && t.IsEnabled &&
+                    t.HasAgentOrigin && string.Equals(t.AgentId, currentAgentId, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(t.LocalIp, "127.0.0.1", StringComparison.Ordinal) &&
+                    string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.Ordinal));
+            }
+
             IEnumerable<TunnelData> candidates = tunnels.Where(t =>
                 t.Port == request.Port &&
+                !string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(t.TunnelType, "nethernet", StringComparison.OrdinalIgnoreCase) &&
                 (!t.Protocol.HasValue || ProtocolsOverlap(t.Protocol.Value, request.Protocol)) &&
                 (!BedrockTunnelCompatibility.IsBds(request) ||
                     string.Equals(t.TunnelType, "minecraft-bedrock", StringComparison.OrdinalIgnoreCase) ||
@@ -769,7 +782,15 @@ namespace PocketMC.Infrastructure.Tunnel
             }
 
             object[] fields;
-            if (IsHttpTunnelType(tunnelType))
+            if (string.Equals(tunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.Ordinal))
+            {
+                fields = new[]
+                {
+                    new { name = "local_port", value = localPort.ToString() },
+                    new { name = "local_ip", value = "127.0.0.1" }
+                };
+            }
+            else if (IsHttpTunnelType(tunnelType))
             {
                 fields = new[]
                 {
@@ -1063,6 +1084,9 @@ namespace PocketMC.Infrastructure.Tunnel
             {
                 return null;
             }
+
+            if (string.Equals(tunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase))
+                return PortProtocol.TcpAndUdp;
 
             if (IsHttpTunnelType(tunnelType))
             {

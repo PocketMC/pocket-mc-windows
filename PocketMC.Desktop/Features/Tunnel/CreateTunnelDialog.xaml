@@ -60,7 +60,7 @@
                     <ComboBoxItem Content="{loc:Tr 'Minecraft Bedrock (RakNet)'}" Tag="minecraft-bedrock"/>
                 </ComboBox>
 
-                <TextBlock Text="{loc:Tr 'Minecraft Bedrock (RakNet) is only for a compatible server. For BDS using NetherNet, use Playit’s Minecraft Bedrock (NetherNet) tunnel and WaterdogPE configuration guide at https://playit.gg/support/minecraft-bedrock-nethernet/.'}"
+                <TextBlock Text="{loc:Tr 'Minecraft Bedrock (RakNet) is only for a compatible server. For Bedrock Dedicated Server using NetherNet, stop the server and enable Bedrock Online Play (Beta) in Server Settings.'}"
                            TextWrapping="Wrap" FontSize="11" Margin="0,6,0,0"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"/>
                 <!-- Local Port -->

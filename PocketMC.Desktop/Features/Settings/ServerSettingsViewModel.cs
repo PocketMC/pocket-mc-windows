@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using Microsoft.Extensions.DependencyInjection;
@@ -104,6 +105,11 @@ namespace PocketMC.Desktop.Features.Settings
         public bool HasGeyser => _geyserDetector.IsGeyserInstalled(ServerDir);
         public bool IsJavaSettings => Profile.IsJava;
         public bool IsBedrockSettings => Profile.SupportsBedrockRules;
+        public bool IsBedrockDedicatedSettings => Profile.IsBedrockDedicated;
+        public string BedrockOnlinePlayLabel => Metadata.BedrockNetherNetEnabled
+            ? L.T("Reconfigure Bedrock Online Play (Beta)")
+            : L.T("Enable Bedrock Online Play (Beta)");
+        private bool _bedrockSetupInFlight;
         public bool SupportsJavaRuntimeSettings => Profile.SupportsJavaRuntimeSettings;
         public bool SupportsJavaWorldGenerator => Profile.SupportsJavaWorldGenerator;
         public bool SupportsGeyserSettings => Profile.SupportsGeyserSettings;
@@ -115,6 +121,7 @@ namespace PocketMC.Desktop.Features.Settings
         public ICommand SaveCommand { get; }
         public ICommand CancelCommand { get; }
         public ICommand ResolvePlayitCommand { get; }
+        public ICommand EnableBedrockOnlinePlayCommand { get; }
 
         public ServerSettingsViewModel(
             InstanceMetadata metadata,
@@ -203,6 +210,72 @@ namespace PocketMC.Desktop.Features.Settings
             SaveCommand = new RelayCommand(_ => SaveConfigurations(), _ => !IsTransientState);
             CancelCommand = new RelayCommand(async _ => await CancelAsync());
             ResolvePlayitCommand = new RelayCommand(_ => _ = ResolveTunnelAddressAsync(playitApiClient));
+            EnableBedrockOnlinePlayCommand = new RelayCommand(async _ => await EnableBedrockOnlinePlayAsync());
+        }
+
+        private bool CanConfigureStoppedBedrock() =>
+            Profile.IsBedrockDedicated && !_lifecycleService.IsRunning(Metadata.Id) &&
+            !_lifecycleService.IsWaitingToRestart(Metadata.Id) &&
+            (_lifecycleService.GetProcess(Metadata.Id)?.State ?? ServerState.Stopped) == ServerState.Stopped;
+
+        private async Task EnableBedrockOnlinePlayAsync()
+        {
+            if (_bedrockSetupInFlight) return;
+            _bedrockSetupInFlight = true;
+            try
+            {
+                if (!CanConfigureStoppedBedrock() || HasUnsavedChanges)
+                {
+                    _dialogService.ShowMessage(L.T("Bedrock online play"), L.T("Stop the server and save any settings before enabling Bedrock online play."));
+                    return;
+                }
+                if (!Metadata.AutoCreatePlayitTunnel || !string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
+                {
+                    _dialogService.ShowMessage(L.T("Bedrock online play"), L.T("Enable automatic Playit tunnel generation and save your settings first."));
+                    return;
+                }
+                if (!int.TryParse(General.ServerPort, out int port) || port is < 1024 or > 65535)
+                {
+                    _dialogService.ShowMessage(L.T("Bedrock online play"), L.T("Choose a valid server port first."));
+                    return;
+                }
+
+                var confirmed = await _dialogService.ShowDialogAsync(
+                    L.T("Bedrock online play"),
+                    L.T("Enable experimental NetherNet online play for this server? PocketMC will back up server.properties and set both TCP and UDP to the saved server port. When you start this server, it may create a free public Playit tunnel. Your authentication, worlds, and existing tunnels will not be changed."),
+                    DialogType.Question, primaryButtonText: L.T("Enable (Beta)"), secondaryButtonText: L.T("Cancel"));
+                if (confirmed != DialogResult.Yes && confirmed != DialogResult.Ok) return;
+                if (!CanConfigureStoppedBedrock() || HasUnsavedChanges || !Metadata.AutoCreatePlayitTunnel)
+                    return;
+
+                string? registeredPath = _registry.GetPath(Metadata.Id);
+                if (string.IsNullOrWhiteSpace(registeredPath) || !string.Equals(Path.GetFullPath(registeredPath), Path.GetFullPath(ServerDir), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Server location changed. Reopen Settings and try again.");
+
+                string backup = BedrockTunnelCompatibility.PrepareNetherNetConfiguration(ServerDir, port);
+                bool wasEnabled = Metadata.BedrockNetherNetEnabled;
+                try
+                {
+                    Metadata.BedrockNetherNetEnabled = true;
+                    _instanceManager.SaveMetadata(Metadata, ServerDir);
+                }
+                catch
+                {
+                    Metadata.BedrockNetherNetEnabled = wasEnabled;
+                    File.Copy(backup, Path.Combine(ServerDir, "server.properties"), overwrite: true);
+                    throw;
+                }
+
+                _applicationState.ClearTunnelAddress(Metadata.Id);
+                OnPropertyChanged(nameof(BedrockOnlinePlayLabel));
+                LoadAll(_playitApiClient);
+                _dialogService.ShowMessage(L.T("Bedrock online play"), L.T("NetherNet is configured. Start the server to create its free Playit tunnel. A backup of server.properties was saved beside the original file."));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _dialogService.ShowMessage(L.T("Bedrock online play"), L.T(ex is InvalidOperationException ? ex.Message : "Unable to save the NetherNet configuration. Your server was not started."), DialogType.Information);
+            }
+            finally { _bedrockSetupInFlight = false; }
         }
 
         private void ReloadCurrentInstance(IServiceProvider serviceProvider)
@@ -364,13 +437,15 @@ namespace PocketMC.Desktop.Features.Settings
                         GetDefaultProtocol(Metadata),
                         instanceId: Metadata.Id,
                         instanceName: Metadata.Name,
-                        instancePath: ServerDir);
+                        instancePath: ServerDir,
+                        engine: Profile.IsBedrockDedicated ? PortEngine.BedrockDedicated : PortEngine.Unknown,
+                        useBedrockNetherNet: Profile.IsBedrockDedicated && Metadata.BedrockNetherNetEnabled);
                 PortCheckRequest? geyserRequest = requests.FirstOrDefault(IsGeyserBedrockRequest);
 
                 // A legacy UDP address is not a valid NetherNet readiness signal.
                 if ((Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress)) &&
                     Metadata.ServerType?.StartsWith("Bedrock", StringComparison.OrdinalIgnoreCase) == true &&
-                    BedrockTunnelCompatibility.GetLegacyTunnelWarning(ServerDir) is string transportWarning)
+                    BedrockTunnelCompatibility.GetTunnelWarning(primaryRequest) is string transportWarning)
                 {
                     PlayitAddress = transportWarning;
                     return;
@@ -388,7 +463,7 @@ namespace PocketMC.Desktop.Features.Settings
                 }
                 if (Metadata.AutoCreatePlayitTunnel || string.IsNullOrWhiteSpace(Metadata.CustomTunnelAddress))
                 {
-                    var match = PlayitApiClient.FindTunnelForRequest(result.Tunnels, primaryRequest);
+                    var match = PlayitApiClient.FindTunnelForRequest(result.Tunnels, primaryRequest, client.GetAgentId());
                     PlayitAddress = match != null
                         ? match.PublicAddress
                         : Metadata.AutoCreatePlayitTunnel
@@ -448,7 +523,8 @@ namespace PocketMC.Desktop.Features.Settings
                             request.CheckPublicReachability,
                             request.BindingRole,
                             request.Engine,
-                            request.DisplayName)
+                            request.DisplayName,
+                            request.UseBedrockNetherNet)
                         : request)
                     .ToArray();
             }

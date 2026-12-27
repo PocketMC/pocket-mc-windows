@@ -328,5 +328,18 @@ public sealed class PortPreflightServiceTests
         Assert.Equal(expectedEngine, request.Engine);
         Assert.Equal(expectedRole, request.BindingRole);
     }
+    [Fact]
+    public void BuildRequests_OptedInNetherNetRequiresBothProtocols()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        var service = workspace.CreatePortPreflightService();
+        var metadata = workspace.CreateInstance("Modern Bedrock", serverType: "Bedrock");
+        metadata.BedrockNetherNetEnabled = true;
+        workspace.WriteServerProperties(metadata.Id, "server-port=19155", "server-udp-ports=19155", "transport=nethernet");
+        PortCheckRequest request = Assert.Single(service.BuildRequests(metadata, workspace.GetInstancePath(metadata.Id)));
+        Assert.Equal(19155, request.Port);
+        Assert.Equal(PortProtocol.TcpAndUdp, request.Protocol);
+        Assert.True(request.UseBedrockNetherNet);
+    }
 }
 

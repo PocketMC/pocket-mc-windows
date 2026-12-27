@@ -87,6 +87,9 @@ namespace PocketMC.Domain.Models
         /// <summary>When true (default), PocketMC automatically manages and creates Playit.gg tunnels for this instance.</summary>
         public bool AutoCreatePlayitTunnel { get; set; } = true;
 
+        /// <summary>Explicit per-installation consent to BDS NetherNet online play.</summary>
+        public bool BedrockNetherNetEnabled { get; set; }
+
         /// <summary>Optional custom public address assigned to this instance when auto tunnel generation is disabled.</summary>
         public string? CustomTunnelAddress { get; set; }
 
@@ -106,6 +109,7 @@ namespace PocketMC.Domain.Models
         public void ClearRuntimeState()
         {
             LastPlayedAt = null;
+            BedrockNetherNetEnabled = false;
             LastBackupTime = null;
             LastScheduledRebootTime = null;
 

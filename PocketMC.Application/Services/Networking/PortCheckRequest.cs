@@ -36,7 +36,8 @@ public sealed class PortCheckRequest
         bool checkPublicReachability = false,
         PortBindingRole bindingRole = PortBindingRole.PrimaryServer,
         PortEngine engine = PortEngine.Unknown,
-        string? displayName = null)
+        string? displayName = null,
+        bool useBedrockNetherNet = false)
     {
         Port = port;
         Protocol = protocol;
@@ -49,6 +50,7 @@ public sealed class PortCheckRequest
         CheckPublicReachability = checkPublicReachability;
         BindingRole = bindingRole;
         Engine = engine;
+        UseBedrockNetherNet = useBedrockNetherNet;
         DisplayName = string.IsNullOrWhiteSpace(displayName) ? BuildDefaultDisplayName(bindingRole, engine) : displayName.Trim();
     }
 
@@ -106,6 +108,8 @@ public sealed class PortCheckRequest
     /// Gets the server engine responsible for this binding.
     /// </summary>
     public PortEngine Engine { get; }
+
+    public bool UseBedrockNetherNet { get; }
 
     /// <summary>
     /// Gets a concise human-readable binding name for diagnostics and UI.

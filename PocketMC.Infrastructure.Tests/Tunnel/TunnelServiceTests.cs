@@ -36,7 +36,7 @@ public sealed class TunnelServiceTests
         TunnelResolutionResult result = await service.ResolveTunnelAsync(request);
         Assert.Equal(0, calls);
         Assert.Equal(TunnelResolutionResult.TunnelStatus.Error, result.Status);
-        Assert.Contains("WaterdogPE", result.ErrorMessage);
+        Assert.Contains("Bedrock Online Play (Beta)", result.ErrorMessage);
         Assert.Equal(original, File.ReadAllText(propertiesFile));
         TunnelResolutionResult polling = await service.PollForNewTunnelResultAsync(request, CancellationToken.None);
         Assert.Equal(PortFailureCode.IncompatibleBedrockTransport, polling.FailureCode);
@@ -80,6 +80,170 @@ public sealed class TunnelServiceTests
         ];
         Assert.Equal("raknet.example.com", PlayitApiClient.FindTunnelForRequest(tunnels, request)?.PublicAddress);
     }
+    [Fact]
+    public void PrepareNetherNetConfiguration_BacksUpAndPreservesAuthenticationAndOtherSettings()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        string file = Path.Combine(workspace.RootPath, "server.properties");
+        string original = "# settings\nserver-port=19132\nserver-udp-ports=19133\ntransport=raknet\nonline-mode=true\nallow-list=true\nlevel-name=world\n";
+        File.WriteAllText(file, original);
+        string backup = BedrockTunnelCompatibility.PrepareNetherNetConfiguration(workspace.RootPath, 19132);
+        Assert.Equal(original, File.ReadAllText(backup));
+        Assert.Null(BedrockTunnelCompatibility.GetNetherNetWarning(workspace.RootPath, 19132));
+        Assert.Contains("online-mode=true", File.ReadAllText(file));
+        Assert.Contains("allow-list=true", File.ReadAllText(file));
+        Assert.Contains("level-name=world", File.ReadAllText(file));
+    }
+
+    [Theory]
+    [InlineData("server-port=19132\ntransport=raknet\nonline-mode=true")]
+    [InlineData("server-port=19132\nserver-udp-ports=19132\ntransport=unknown\nonline-mode=true")]
+    [InlineData("server-port=19133\nserver-udp-ports=19133\ntransport=nethernet\nonline-mode=true")]
+    [InlineData("server-port=19132\nserver-udp-ports=19132\ntransport=nethernet\nonline-mode=false")]
+    public void PrepareNetherNetConfiguration_RejectsUnprovenOrMismatchedConfig(string original)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        string file = Path.Combine(workspace.RootPath, "server.properties");
+        File.WriteAllText(file, original);
+        Assert.Throws<InvalidOperationException>(() => BedrockTunnelCompatibility.PrepareNetherNetConfiguration(workspace.RootPath, 19132));
+        Assert.Equal(original, File.ReadAllText(file));
+        Assert.Empty(Directory.GetFiles(workspace.RootPath, "*.bak"));
+    }
+
+    [Fact]
+    public void FindTunnelForRequest_NetherNetOnlyAcceptsCurrentEnabledLoopbackAgent()
+    {
+        var request = new PortCheckRequest(19132, PortProtocol.TcpAndUdp,
+            engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true);
+        TunnelData Candidate(string id, string type, string agent, bool enabled, string ip) => new()
+        {
+            Id = id, Port = 19132, Protocol = PortProtocol.TcpAndUdp,
+            TunnelType = type, AgentId = agent, IsEnabled = enabled, HasAgentOrigin = true,
+            LocalIp = ip, PublicAddress = "nethernet.example.com"
+        };
+        var candidates = new[] {
+            Candidate("legacy", "minecraft-bedrock", "ours", true, "127.0.0.1"),
+            Candidate("geyser", "nethernet", "ours", true, "127.0.0.1"),
+            Candidate("foreign", "nethernet-with-signaling", "other", true, "127.0.0.1"),
+            Candidate("disabled", "nethernet-with-signaling", "ours", false, "127.0.0.1"),
+            Candidate("nonlocal", "nethernet-with-signaling", "ours", true, "192.0.2.10"),
+            Candidate("right", "nethernet-with-signaling", "ours", true, "127.0.0.1")
+        };
+        Assert.Equal("right", PlayitApiClient.FindTunnelForRequest(candidates, request, "ours")?.Id);
+        Assert.Null(PlayitApiClient.FindTunnelForRequest(candidates, request));
+        Assert.Null(PlayitApiClient.FindTunnelForRequest(candidates.Take(5), request, "ours"));
+    }
+
+    [Fact]
+    public async Task ResolveTunnelAsync_NetherNetUsesVerifiedApiPayloadAndExactCreatedId()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), "server-port=19132\nserver-udp-ports=19132\ntransport=nethernet\nonline-mode=true\n");
+        workspace.AppState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-test-key", AgentId = "our-agent" };
+        bool created = false;
+        int createCalls = 0;
+        PlayitApiClient client = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tunnels/create")
+            {
+                createCalls++;
+                using var payload = JsonDocument.Parse(req.Content!.ReadAsStream());
+                Assert.Equal("nethernet-with-signaling", payload.RootElement.GetProperty("protocol").GetProperty("details").GetString());
+                Assert.Equal("global", payload.RootElement.GetProperty("endpoint").GetProperty("details").GetProperty("region").GetString());
+                Assert.True(payload.RootElement.GetProperty("enabled").GetBoolean());
+                var origin = payload.RootElement.GetProperty("origin").GetProperty("data");
+                Assert.Equal("our-agent", origin.GetProperty("agent_id").GetString());
+                var fields = origin.GetProperty("config").GetProperty("fields").EnumerateArray().ToDictionary(x => x.GetProperty("name").GetString()!, x => x.GetProperty("value").GetString());
+                Assert.Equal("19132", fields["local_port"]);
+                Assert.Equal("127.0.0.1", fields["local_ip"]);
+                created = true;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"status":"success","data":{"id":"created"}}""") };
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(created
+                ? """{"status":"success","data":{"tunnels":[{"id":"created","tunnel_type":"nethernet-with-signaling","user_enabled":true,"connect_addresses":[{"type":"domain","value":{"address":"bedrock.example.com:19132"}}],"origin":{"type":"agent","details":{"agent_id":"our-agent","config_data":{"fields":[{"name":"local_ip","value":"127.0.0.1"},{"name":"local_port","value":"19132"}]}}}}]}}"""
+                : """{"status":"success","data":{"tunnels":[]}}""") };
+        });
+        PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        TunnelService service = workspace.CreateTunnelService(client, harness.Service);
+        var request = new PortCheckRequest(19132, PortProtocol.TcpAndUdp, instancePath: workspace.RootPath,
+            engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true);
+        var result = await service.ResolveTunnelAsync(request);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.AutoCreated, result.Status);
+        Assert.Equal("created", result.TunnelId);
+        Assert.Equal(1, createCalls);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Found, (await service.ResolveTunnelAsync(request)).Status);
+        Assert.Equal(1, createCalls);
+    }
+
+    [Theory]
+    [InlineData("server-port=19132\nserver-udp-ports=19133\ntransport=nethernet\nonline-mode=true")]
+    [InlineData("server-port=19132\nserver-udp-ports=19132\ntransport=nethernet\nonline-mode=false")]
+    public async Task ResolveTunnelAsync_InvalidNetherNetConfigurationDoesNotSubmit(string settings)
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), settings);
+        int calls = 0;
+        PlayitApiClient client = workspace.CreatePlayitApiClient(_ => {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.BadRequest);
+        });
+        var harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        var result = await workspace.CreateTunnelService(client, harness.Service).ResolveTunnelAsync(
+            new PortCheckRequest(19132, PortProtocol.TcpAndUdp, instancePath: workspace.RootPath,
+                engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true));
+        Assert.Equal(PortFailureCode.IncompatibleBedrockTransport, result.FailureCode);
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
+    public async Task ResolveTunnelAsync_NetherNetDisabledTunnelNeverCreatesDuplicateOrEnables()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), "server-port=19132\nserver-udp-ports=19132\ntransport=nethernet\nonline-mode=true\n");
+        workspace.AppState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-key", AgentId = "our-agent" };
+        int mutations = 0;
+        PlayitApiClient client = workspace.CreatePlayitApiClient(req => {
+            if (req.RequestUri!.AbsolutePath != "/v1/tunnels/list") mutations++;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(
+                """{"status":"success","data":{"tunnels":[{"id":"disabled","tunnel_type":"nethernet-with-signaling","user_enabled":false,"origin":{"type":"agent","details":{"agent_id":"our-agent","config_data":{"fields":[{"name":"local_ip","value":"127.0.0.1"},{"name":"local_port","value":"19132"}]}}}}]}}""") };
+        });
+        var harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        var result = await workspace.CreateTunnelService(client, harness.Service).ResolveTunnelAsync(
+            new PortCheckRequest(19132, PortProtocol.TcpAndUdp, instancePath: workspace.RootPath,
+                engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true));
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Error, result.Status);
+        Assert.Equal(0, mutations);
+    }
+
+    [Fact]
+    public async Task ResolveTunnelAsync_NetherNetDoesNotRetryAnAmbiguousCreation()
+    {
+        using var workspace = new PortReliabilityTestWorkspace();
+        File.WriteAllText(Path.Combine(workspace.RootPath, "server.properties"), "server-port=19132\nserver-udp-ports=19132\ntransport=nethernet\nonline-mode=true");
+        workspace.AppState.Settings.PlayitPartnerConnection = new PlayitPartnerConnection { AgentSecretKey = "dummy-test-key", AgentId = "our-agent" };
+        int createCalls = 0;
+        PlayitApiClient client = workspace.CreatePlayitApiClient(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/tunnels/create")
+            {
+                createCalls++;
+                return new HttpResponseMessage(HttpStatusCode.GatewayTimeout);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"status":"success","data":{"tunnels":[]}}""") };
+        });
+        PlayitAgentHarness harness = workspace.CreatePlayitAgentHarness();
+        harness.StateMachine.TransitionTo(PlayitAgentState.Connected);
+        TunnelService service = workspace.CreateTunnelService(client, harness.Service);
+        var request = new PortCheckRequest(19132, PortProtocol.TcpAndUdp, instancePath: workspace.RootPath,
+            engine: PortEngine.BedrockDedicated, useBedrockNetherNet: true);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Error, (await service.ResolveTunnelAsync(request)).Status);
+        Assert.Equal(TunnelResolutionResult.TunnelStatus.Error, (await service.ResolveTunnelAsync(request)).Status);
+        Assert.Equal(1, createCalls);
+    }
+
     [Fact]
     public async Task ResolveTunnelAsync_WhenAgentIsOffline_ReturnsPlayitAgentOffline()
     {

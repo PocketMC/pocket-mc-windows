@@ -102,6 +102,9 @@ namespace PocketMC.Infrastructure.Tunnel
         private readonly PlayitApiClient _apiClient;
         private readonly PlayitAgentService _agentService;
         private readonly ILogger<TunnelService> _logger;
+        // A timed-out POST may have been accepted by Playit. Never submit a second automatic request
+        // for the same agent and port in this session, even if the next list has not caught up.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Agent, int Port), byte> _netherNetAttempts = new();
 
         public TunnelService(PlayitApiClient apiClient, PlayitAgentService agentService, ILogger<TunnelService> logger)
         {
@@ -126,7 +129,7 @@ namespace PocketMC.Infrastructure.Tunnel
 
         public async Task<TunnelResolutionResult> ResolveTunnelAsync(PortCheckRequest request, bool allowAutoCreate)
         {
-            if (BedrockTunnelCompatibility.GetLegacyTunnelWarning(request) is string transportWarning)
+            if (BedrockTunnelCompatibility.GetTunnelWarning(request) is string transportWarning)
             {
                 return new TunnelResolutionResult
                 {
@@ -203,7 +206,7 @@ namespace PocketMC.Infrastructure.Tunnel
                 }
             }
 
-            var matching = PlayitApiClient.FindTunnelForRequest(result.Tunnels, request);
+            var matching = PlayitApiClient.FindTunnelForRequest(result.Tunnels, request, _apiClient.GetAgentId());
             if (matching != null)
             {
                 if (string.IsNullOrWhiteSpace(matching.PublicAddress))
@@ -231,6 +234,21 @@ namespace PocketMC.Infrastructure.Tunnel
                     ExistingTunnels = result.Tunnels
                 };
             }
+            if (request.UseBedrockNetherNet && BedrockTunnelCompatibility.IsBds(request) &&
+                (string.IsNullOrWhiteSpace(_apiClient.GetAgentId()) ||
+                 result.Tunnels.Any(t =>
+                     string.Equals(t.TunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.OrdinalIgnoreCase) &&
+                     (t.Port == request.Port || (request.InstanceId.HasValue &&
+                         string.Equals(t.Name, $"pocketmc-{request.InstanceId.Value:N}-nethernet", StringComparison.OrdinalIgnoreCase))))))
+            {
+                return new TunnelResolutionResult
+                {
+                    Status = TunnelResolutionResult.TunnelStatus.Error,
+                    ErrorMessage = "A NetherNet tunnel is disabled, points to a different origin, or the current agent is unknown. Check Playit before creating another tunnel.",
+                    FailureCode = PortFailureCode.PublicReachabilityFailure
+                };
+            }
+
             if (!allowAutoCreate)
             {
                 return new TunnelResolutionResult
@@ -288,11 +306,30 @@ namespace PocketMC.Infrastructure.Tunnel
                                  or PortEngine.PocketMine
                                  or PortEngine.Geyser);
 
-            string tunnelType = isSimpleVoiceChat ? "mc-simple-voice-chat" : isBedrock ? "minecraft-bedrock" : "minecraft-java";
+            string tunnelType = isSimpleVoiceChat ? "mc-simple-voice-chat"
+                : request.UseBedrockNetherNet && BedrockTunnelCompatibility.IsBds(request)
+                    ? BedrockTunnelCompatibility.NetherNetTunnelType
+                    : isBedrock ? "minecraft-bedrock" : "minecraft-java";
             string safeName = SanitizeTunnelName(request.InstanceName ?? request.DisplayName ?? "server");
             string tunnelName = isSimpleVoiceChat
                 ? $"{safeName}-simple-voice-chat"
                 : $"{safeName}-{tunnelType}";
+
+            if (string.Equals(tunnelType, BedrockTunnelCompatibility.NetherNetTunnelType, StringComparison.Ordinal))
+            {
+                // Stable short name for reconciliation after a lost response.
+                tunnelName = request.InstanceId.HasValue
+                    ? $"pocketmc-{request.InstanceId.Value:N}-nethernet"
+                    : $"pocketmc-nethernet-{request.Port}";
+                string? agentId = _apiClient.GetAgentId();
+                if (string.IsNullOrWhiteSpace(agentId) || !_netherNetAttempts.TryAdd((agentId, request.Port), 0))
+                    return new TunnelResolutionResult
+                    {
+                        Status = TunnelResolutionResult.TunnelStatus.Error,
+                        FailureCode = PortFailureCode.PublicReachabilityFailure,
+                        ErrorMessage = "A NetherNet creation was already attempted this session. Check the Playit dashboard before retrying."
+                    };
+            }
 
             _logger.LogInformation(
                 "Auto-creating Playit tunnel: Name={TunnelName}, Type={TunnelType}, Port={Port}",
@@ -354,9 +391,10 @@ namespace PocketMC.Infrastructure.Tunnel
                     continue;
                 }
 
-                TunnelData? created = PlayitApiClient.FindTunnelForRequest(refreshed.Tunnels, request);
+                TunnelData? created = PlayitApiClient.FindTunnelForRequest(refreshed.Tunnels, request, _apiClient.GetAgentId());
 
-                if (created != null && !string.IsNullOrWhiteSpace(created.PublicAddress))
+                if (created != null && !string.IsNullOrWhiteSpace(created.PublicAddress) &&
+                    (!request.UseBedrockNetherNet || string.Equals(created.Id, createResult.TunnelId, StringComparison.OrdinalIgnoreCase)))
                 {
                     return new TunnelResolutionResult
                     {
@@ -367,6 +405,15 @@ namespace PocketMC.Infrastructure.Tunnel
                     };
                 }
             }
+
+            if (request.UseBedrockNetherNet)
+                return new TunnelResolutionResult
+                {
+                    Status = TunnelResolutionResult.TunnelStatus.FoundPendingAllocation,
+                    TunnelId = createResult.TunnelId,
+                    FailureCode = PortFailureCode.PublicReachabilityFailure,
+                    ErrorMessage = "NetherNet tunnel created; waiting for Playit to allocate a public address. Check the Playit dashboard."
+                };
 
             // Tunnel was created but we couldn't resolve a public address within the timeout (allocation limit reached)
             _logger.LogWarning(
@@ -395,7 +442,7 @@ namespace PocketMC.Infrastructure.Tunnel
                     continue;
                 }
 
-                TunnelData? matching = PlayitApiClient.FindTunnelForRequest(refreshed.Tunnels, request);
+                TunnelData? matching = PlayitApiClient.FindTunnelForRequest(refreshed.Tunnels, request, _apiClient.GetAgentId());
                 if (matching != null && !string.IsNullOrWhiteSpace(matching.PublicAddress))
                 {
                     return new TunnelResolutionResult
@@ -588,7 +635,7 @@ namespace PocketMC.Infrastructure.Tunnel
 
         public async Task<TunnelResolutionResult> PollForNewTunnelResultAsync(PortCheckRequest request, CancellationToken cancellationToken, TimeSpan? timeout = null)
         {
-            if (BedrockTunnelCompatibility.GetLegacyTunnelWarning(request) is string transportWarning)
+            if (BedrockTunnelCompatibility.GetTunnelWarning(request) is string transportWarning)
             {
                 return new TunnelResolutionResult
                 {
@@ -607,7 +654,7 @@ namespace PocketMC.Infrastructure.Tunnel
                 var result = await _apiClient.GetTunnelsAsync();
                 if (result.Success)
                 {
-                    var matching = PlayitApiClient.FindTunnelForRequest(result.Tunnels, request);
+                    var matching = PlayitApiClient.FindTunnelForRequest(result.Tunnels, request, _apiClient.GetAgentId());
                     if (matching != null && !string.IsNullOrWhiteSpace(matching.PublicAddress))
                     {
                         return new TunnelResolutionResult

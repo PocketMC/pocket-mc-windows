@@ -1,4 +1,4 @@
-﻿using PocketMC.Desktop.Infrastructure;
+using PocketMC.Desktop.Infrastructure;
 using System;
 using PocketMC.Desktop.Localization;
 using System.Collections.Generic;
@@ -503,7 +503,7 @@ namespace PocketMC.Desktop.Features.Tunnel
             {
                 lastResult = await _tunnelService.ResolveTunnelAsync(request, allowAutoCreate);
 
-                bool missingNumeric = isUdp &&
+                bool missingNumeric = isUdp && !request.UseBedrockNetherNet &&
                                       (lastResult.Status == TunnelResolutionResult.TunnelStatus.Found ||
                                        lastResult.Status == TunnelResolutionResult.TunnelStatus.AutoCreated) &&
                                       string.IsNullOrWhiteSpace(lastResult.NumericAddress);
@@ -792,7 +792,7 @@ namespace PocketMC.Desktop.Features.Tunnel
                     await _dialogService.ShowDialogAsync(
                         L.T("Bedrock online play"),
                         L.T("Automatic Playit setup was skipped because this server may need NetherNet. This does not affect server startup or local network access.")
-                            + "\n\n" + L.T("To invite friends over the internet, follow Playit's setup guide. Your server settings and existing tunnels are unchanged."),
+                            + "\n\n" + L.T("To invite friends over the internet, stop the server and choose Enable Bedrock Online Play (Beta) in Server Settings. Your settings and existing tunnels are unchanged."),
                         DialogType.Information,
                         primaryButtonText: L.T("Got it"),
                         linkText: L.T("Open Playit NetherNet setup guide"),
