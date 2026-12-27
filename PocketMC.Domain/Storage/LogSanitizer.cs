@@ -9,6 +9,8 @@ namespace PocketMC.Domain.Storage
     public static class LogSanitizer
     {
         private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+        private const int MaxLogLineLength = 64 * 1024;
+        private const string WithheldLogLine = "[REDACTED_LOG_LINE]";
 
         private static readonly Regex PlayitClaimUrlRegex = new(
             @"https://playit\.gg/claim/[A-Za-z0-9\-]+",
@@ -32,7 +34,7 @@ namespace PocketMC.Domain.Storage
 
         private static readonly Regex EmailRegex = new(
             @"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b",
-            RegexOptions.Compiled | RegexOptions.IgnoreCase,
+            RegexOptions.NonBacktracking | RegexOptions.IgnoreCase,
             RegexTimeout);
 
         private static readonly Regex AnsiEscapeRegex = new(
@@ -54,14 +56,26 @@ namespace PocketMC.Domain.Storage
         {
             if (string.IsNullOrEmpty(line)) return string.Empty;
 
-            string cleaned = StripAnsi(line);
-            cleaned = SanitizeControlCharacters(cleaned);
+            // Never emit partial or raw input when sanitization cannot finish.
+            // A single oversized line must not stall or break a process-output reader.
+            if (line.Length > MaxLogLineLength) return WithheldLogLine;
 
-            cleaned = Ipv4Regex.Replace(cleaned, "[REDACTED_IP]");
-            cleaned = RedactIpv6Tokens(cleaned);
-            cleaned = EmailRegex.Replace(cleaned, "[REDACTED_EMAIL]");
+            try
+            {
+                string cleaned = StripAnsi(line);
+                cleaned = SanitizeControlCharacters(cleaned);
 
-            return cleaned;
+                cleaned = Ipv4Regex.Replace(cleaned, "[REDACTED_IP]");
+                cleaned = RedactIpv6Tokens(cleaned);
+                if (cleaned.Contains('@'))
+                    cleaned = EmailRegex.Replace(cleaned, "[REDACTED_EMAIL]");
+
+                return cleaned;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return WithheldLogLine;
+            }
         }
 
         private static string StripAnsi(string line)
@@ -112,12 +126,20 @@ namespace PocketMC.Domain.Storage
 
         public static string SanitizePlayitLine(string? line)
         {
-            string sanitized = SanitizeConsoleLine(line);
-            sanitized = PlayitClaimUrlRegex.Replace(sanitized, "https://playit.gg/claim/[REDACTED]");
-            sanitized = SecretAssignmentRegex.Replace(
-                sanitized,
-                match => $"{match.Groups[1].Value}{match.Groups[2].Value}[REDACTED]");
-            return sanitized;
+            try
+            {
+                string sanitized = SanitizeConsoleLine(line);
+                if (sanitized == WithheldLogLine) return sanitized;
+                sanitized = PlayitClaimUrlRegex.Replace(sanitized, "https://playit.gg/claim/[REDACTED]");
+                sanitized = SecretAssignmentRegex.Replace(
+                    sanitized,
+                    match => $"{match.Groups[1].Value}{match.Groups[2].Value}[REDACTED]");
+                return sanitized;
+            }
+            catch (RegexMatchTimeoutException)
+            {
+                return WithheldLogLine;
+            }
         }
     }
 }
